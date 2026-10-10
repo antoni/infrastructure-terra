@@ -1,0 +1,77 @@
+---
+# The Mountain Map backend on one host: Docker, GlitchTip, terra's project in it (heartbeat monitors and the alert
+# rule, files/terra-glitchtip.py), then PostGIS, the migrations and the avalanche feed workers, which report to
+# GlitchTip over its shared network, and Umami. Every role comes from the shared roles (antoni/roles, pinned in
+# requirements.yml) or from Galaxy; nothing here is a role of its own.
+#
+# Settings: inventory/group_vars/terra_backend/vars.yml; secrets: vault.yml next to it (ansible-vault). The images
+# are archives in .images/ until CI publishes them (docs/README.md, "The terra backend").
+#
+#   make deps
+#   ANSIBLE_VAULT_PASSWORD_FILE=~/.config/infrastructure-terra/vault-password \
+#     .venv/bin/ansible-playbook -i inventory/hosts.local.yml playbooks/terra_backend_host.yml
+#
+# Tags: docker, glitchtip, backend, umami.
+- name: Terra backend host
+  hosts: terra_backend
+  become: true
+  tasks:
+    - name: Install Docker
+      ansible.builtin.include_role:
+        name: geerlingguy.docker
+        apply: {tags: [docker]}
+      tags: [docker]
+
+    - name: Deploy GlitchTip
+      ansible.builtin.include_role:
+        name: yourorg.shared_roles.glitchtip
+        public: true  # its defaults (install dir, project name) are used below
+        apply: {tags: [glitchtip, backend]}
+      tags: [glitchtip, backend]
+
+    - name: Set up terra's project in GlitchTip
+      ansible.builtin.command:
+        argv: [docker, compose, --project-directory, "{{ glitchtip_install_dir }}", exec, -T,
+               -e, GT_ADMIN_EMAIL, -e, GT_ADMIN_PASSWORD, -e, GT_FEEDS, -e, GT_NTFY_URL, app, ./manage.py, shell]
+        stdin: "{{ lookup('ansible.builtin.file', playbook_dir ~ '/files/terra-glitchtip.py') }}"
+      environment:
+        GT_ADMIN_EMAIL: "{{ terra_glitchtip_admin_email }}"
+        GT_ADMIN_PASSWORD: "{{ terra_glitchtip_admin_password }}"
+        GT_FEEDS: "{{ terra_glitchtip_feeds | to_json }}"
+        GT_NTFY_URL: "{{ terra_glitchtip_ntfy_url }}"
+      register: terra_glitchtip_setup
+      # Runs in --check too: it only reads unless something is missing, and the next steps need its answer.
+      check_mode: false
+      changed_when: >-
+        (terra_glitchtip_setup.stdout | regex_search('TERRA_GLITCHTIP .*') | regex_replace('^TERRA_GLITCHTIP ', '')
+        | from_json).created | length > 0
+      no_log: true
+      tags: [glitchtip, backend]
+
+    - name: Point the feed workers at GlitchTip
+      vars:
+        terra_glitchtip: >-
+          {{ terra_glitchtip_setup.stdout | regex_search('TERRA_GLITCHTIP .*') | regex_replace('^TERRA_GLITCHTIP ', '')
+          | from_json }}
+      ansible.builtin.set_fact:
+        terra_backend_sentry_dsn: "http://{{ terra_glitchtip.key }}@glitchtip:8000/{{ terra_glitchtip.project }}"
+        terra_backend_sentry_environment: "{{ terra_glitchtip_environment }}"
+        terra_backend_feed_heartbeats: >-
+          {{ dict(terra_glitchtip.heartbeats | dict2items | map(attribute='key')
+             | zip(terra_glitchtip.heartbeats | dict2items | map(attribute='value')
+                   | map('regex_replace', '^(.*)$', 'http://glitchtip:8000/api/0/organizations/terra/heartbeat_check/\1/'))) }}
+        terra_backend_feed_workers_networks: ["{{ glitchtip_shared_network }}"]
+      no_log: true
+      tags: [glitchtip, backend]
+
+    - name: Deploy the terra backend
+      ansible.builtin.include_role:
+        name: yourorg.shared_roles.terra_backend
+        apply: {tags: [backend]}
+      tags: [backend]
+
+    - name: Deploy Umami
+      ansible.builtin.include_role:
+        name: yourorg.shared_roles.umami
+        apply: {tags: [umami]}
+      tags: [umami]

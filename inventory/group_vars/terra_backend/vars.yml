@@ -1,0 +1,54 @@
+---
+# The terra backend's settings (playbooks/terra_backend_host.yml). Secrets live in vault.yml next to this file, as
+# vault_* variables (ansible-vault); this file only refers to them, so every setting can be read without the password.
+
+# --- Docker --------------------------------------------------------------------------------------------------------
+# geerlingguy.docker installs it; the shared roles leave it alone.
+glitchtip_manage_docker: false
+umami_manage_docker: false
+
+# --- The terra backend (terra_backend) -------------------------------------------------------------------------------
+terra_backend_postgres_password: "{{ vault_terra_backend_postgres_password }}"
+# The address the feed workers give the warning services in their User-Agent.
+terra_backend_feeds_contact: "{{ vault_terra_backend_feeds_contact }}"
+# Images by tag, loaded from .images/ (docker save on the controller) until CI publishes them to a registry.
+terra_backend_migrate_image: terra-migrate:94899bcf3056
+terra_backend_feed_workers_image: terra-feed-workers:1bf3116ef6d0
+terra_backend_image_archives:
+  - image: "{{ terra_backend_migrate_image }}"
+    archive: "{{ playbook_dir }}/../.images/{{ terra_backend_migrate_image | replace(':', '-') }}.tar.gz"
+  - image: "{{ terra_backend_feed_workers_image }}"
+    archive: "{{ playbook_dir }}/../.images/{{ terra_backend_feed_workers_image | replace(':', '-') }}.tar.gz"
+
+# --- GlitchTip (glitchtip) and terra's project in it -----------------------------------------------------------------
+# Opened over an SSH tunnel (ssh -L 8000:127.0.0.1:8000 <host>), so its address is localhost; no SMTP account yet,
+# so mail goes to the container's log (docs: SMTP waits for the EU email provider).
+glitchtip_domain: localhost
+glitchtip_public_url: http://localhost:8000
+glitchtip_allow_http_public_url: true
+glitchtip_email_url: consolemail://
+glitchtip_allow_console_email: true
+glitchtip_default_from_email: glitchtip@localhost
+# The feed workers join this network and send to http://glitchtip:8000; only GlitchTip's application is on it.
+glitchtip_shared_network: glitchtip_ingest
+glitchtip_secret_key: "{{ vault_glitchtip_secret_key }}"
+glitchtip_db_password: "{{ vault_glitchtip_db_password }}"
+glitchtip_pg_admin_password: "{{ vault_glitchtip_pg_admin_password }}"
+# The superuser who owns terra's organisation, and gets the alert mail.
+terra_glitchtip_admin_email: "{{ vault_terra_glitchtip_admin_email }}"
+terra_glitchtip_admin_password: "{{ vault_terra_glitchtip_admin_password }}"
+# Polled feeds and their poll intervals in seconds (terra: apps/feed-workers/providers.yaml); each gets a heartbeat
+# monitor at twice the interval.
+terra_glitchtip_feeds: {hzs: 900}
+# Alerts also go to this ntfy topic (the user's choice, 2026-10-10; public ntfy.sh, so anyone who knows the name can
+# read it).
+terra_glitchtip_ntfy_url: https://ntfy.sh/telomere-central
+terra_glitchtip_environment: rehearsal
+
+# --- Umami (umami) ----------------------------------------------------------------------------------------------------
+# On loopback, opened over an SSH tunnel (ssh -L 3000:127.0.0.1:3000 <host>) until it has a public name behind TLS.
+umami_bind_address: 127.0.0.1
+umami_port: 3000
+umami_app_secret: "{{ vault_umami_app_secret }}"
+umami_db_password: "{{ vault_umami_db_password }}"
+umami_admin_password: "{{ vault_umami_admin_password }}"

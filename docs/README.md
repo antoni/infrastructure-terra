@@ -113,3 +113,27 @@ The role itself lives in the shared roles repository for now (`antoni/roles`, `r
 `yourorg.shared_roles.mountain_tile_backend`); `make deps` installs it. See its README there for settings and architecture.
 The remote lifecycle and security probes have been run against a throwaway Debian 13 host with a self-signed
 certificate. Let's Encrypt issuance, a real domain and Cloudflare remain to be checked.
+
+## The terra backend
+
+`playbooks/terra_backend_host.yml` puts the Mountain Map backend on a host of the `terra_backend` group: Docker
+(`geerlingguy.docker`), GlitchTip, terra's project in it (heartbeat monitors per feed and the alert rule, set up by
+`playbooks/files/terra-glitchtip.py`), PostGIS with the migrations and the avalanche feed workers (`terra_backend`),
+and Umami. Every role comes from the shared roles (antoni/roles, the commit pinned in `requirements.yml`) or Galaxy;
+this repository has no roles of its own.
+
+- **Settings** are in `inventory/group_vars/terra_backend/vars.yml`; **secrets** in `vault.yml` next to it, encrypted
+  with ansible-vault, as `vault_*` variables that `vars.yml` refers to. The vault password is in
+  `~/.config/infrastructure-terra/vault-password` (mode 600, never in git); keep a copy in your password manager:
+  without it the vault can't be read. Edit with
+  `ANSIBLE_VAULT_PASSWORD_FILE=~/.config/infrastructure-terra/vault-password .venv/bin/ansible-vault edit inventory/group_vars/terra_backend/vault.yml`.
+- **Images:** until CI publishes them, `docker save` archives in `.images/` (git-ignored), named after the tag
+  (`terra-feed-workers-<tag>.tar.gz`); set the tags in `vars.yml`, and the role copies and loads what the host lacks.
+- **Run:**
+  ```sh
+  make deps
+  ANSIBLE_VAULT_PASSWORD_FILE=~/.config/infrastructure-terra/vault-password \
+    .venv/bin/ansible-playbook -i inventory/hosts.local.yml playbooks/terra_backend_host.yml --check --diff   # then without --check
+  ```
+  Tags: `docker`, `glitchtip`, `backend`, `umami`. GlitchTip and Umami are opened over SSH tunnels
+  (`ssh -L 8000:127.0.0.1:8000 -L 3000:127.0.0.1:3000 <host>`).

@@ -6,3 +6,5 @@ inventory/hosts.local.yml
 .rehearsal/
 .galaxy/
 .ansible/
+# Image archives for the terra backend (docker save), until CI publishes the images.
+.images/

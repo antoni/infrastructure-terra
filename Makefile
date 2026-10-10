@@ -20,6 +20,7 @@ $(SHARED_ROLES):
 check: $(SHARED_ROLES)
 	.venv/bin/ansible-playbook --syntax-check playbooks/mountain_tile_backend.yml
 	.venv/bin/ansible-playbook --syntax-check playbooks/tile_backend_host.yml
+	.venv/bin/ansible-playbook --syntax-check playbooks/terra_backend_host.yml
 	git diff --check
 
 lint:

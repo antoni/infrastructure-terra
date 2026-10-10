@@ -6,6 +6,8 @@ ignore: |
   .galaxy/
   .rehearsal/
   .ansible/
+  # Encrypted with ansible-vault: not YAML until decrypted.
+  inventory/group_vars/*/vault.yml
 
 rules:
   comments:

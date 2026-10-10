@@ -11,3 +11,8 @@ all:
           mountain_tile_backend_domain: tiles.example.com
           # Where Let's Encrypt writes expiry warnings. The playbook refuses an @example.* address.
           reverse_proxy_email: ops@REPLACE_WITH_YOUR_DOMAIN
+    # The Mountain Map backend (playbooks/terra_backend_host.yml): PostGIS, the feed workers, GlitchTip, Umami.
+    # Settings and secrets for the group: inventory/group_vars/terra_backend/. Here on the same host as the tiles.
+    terra_backend:
+      hosts:
+        tiles: {}
