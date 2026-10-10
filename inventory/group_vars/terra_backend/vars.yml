@@ -20,6 +20,21 @@ terra_backend_image_archives:
   - image: "{{ terra_backend_feed_workers_image }}"
     archive: "{{ playbook_dir }}/../.images/{{ terra_backend_feed_workers_image | replace(':', '-') }}.tar.gz"
 
+# --- Backups of the terra backend's database (terra_backend_backup) -----------------------------------------------------
+# The bulletin archive, which can't be fetched again once lost: daily to Backblaze B2, a weekly check that restores the
+# latest archive. Off until the B2 bucket exists: create it in an EU region (the database will hold user data once the
+# API joins it, and a bucket's region is fixed), with the lifecycle rule the role's README gives, and an application key
+# for it; put the key in vault.yml (vault_terra_backend_backup_b2_*), set the bucket below, and turn this on.
+terra_backend_backup_enabled: false
+terra_backend_backup_b2_remote: "b2:{{ vault_terra_backend_backup_b2_bucket }}/servers/{{ inventory_hostname }}/terra_backend"
+terra_backend_backup_b2_application_key_id: "{{ vault_terra_backend_backup_b2_application_key_id }}"
+terra_backend_backup_b2_application_key: "{{ vault_terra_backend_backup_b2_application_key }}"
+# Generated 2026-10-11; keep a copy outside the vault too: without it the repository can't be read.
+terra_backend_backup_borg_passphrase: "{{ vault_terra_backend_backup_borg_passphrase }}"
+# Failures only, to the alert topic.
+terra_backend_backup_ntfy_topic: telomere-central
+# The role's defaults match the terra_backend role's (project dir, database, user, service); the deployment uses them.
+
 # --- GlitchTip (glitchtip) and terra's project in it -----------------------------------------------------------------
 # Opened over an SSH tunnel (ssh -L 8000:127.0.0.1:8000 <host>), so its address is localhost; no SMTP account yet,
 # so mail goes to the container's log (docs: SMTP waits for the EU email provider).

@@ -119,7 +119,7 @@ certificate. Let's Encrypt issuance, a real domain and Cloudflare remain to be c
 `playbooks/terra_backend_host.yml` puts the Mountain Map backend on a host of the `terra_backend` group: Docker
 (`geerlingguy.docker`), GlitchTip, terra's project in it (heartbeat monitors per feed and the alert rule, set up by
 `playbooks/files/terra-glitchtip.py`), PostGIS with the migrations and the avalanche feed workers (`terra_backend`),
-and Umami. Every role comes from the shared roles (antoni/roles, the commit pinned in `requirements.yml`) or Galaxy;
+backups of that database (`terra_backend_backup`), and Umami. Every role comes from the shared roles (antoni/roles, the commit pinned in `requirements.yml`) or Galaxy;
 this repository has no roles of its own.
 
 - **Settings** are in `inventory/group_vars/terra_backend/vars.yml`; **secrets** in `vault.yml` next to it, encrypted
@@ -135,5 +135,14 @@ this repository has no roles of its own.
   ANSIBLE_VAULT_PASSWORD_FILE=~/.config/infrastructure-terra/vault-password \
     .venv/bin/ansible-playbook -i inventory/hosts.local.yml playbooks/terra_backend_host.yml --check --diff   # then without --check
   ```
-  Tags: `docker`, `glitchtip`, `backend`, `umami`. GlitchTip and Umami are opened over SSH tunnels
+  Tags: `docker`, `glitchtip`, `backend`, `backup`, `umami`. GlitchTip and Umami are opened over SSH tunnels
   (`ssh -L 8000:127.0.0.1:8000 -L 3000:127.0.0.1:3000 <host>`).
+- **Backups** of the database (the avalanche bulletin archive, which the services don't all keep): a `pg_dump` every
+  night into an encrypted Borg repository on the host, mirrored to Backblaze B2, and a weekly check that compares the
+  mirror and restores the latest archive into a throwaway container to compare its row counts (the role's README:
+  retention, the restore by hand). **Off until the bucket exists** (`terra_backend_backup_enabled: false`): create a
+  B2 bucket in an **EU region** with the lifecycle rule from the role's README, an application key limited to it, put
+  the bucket and key in the vault (`vault_terra_backend_backup_b2_*`), and set the flag to true. The Borg passphrase is
+  already in the vault (`vault_terra_backend_backup_borg_passphrase`); keep a copy in your password manager too, since
+  without it the backups can't be read. Failures go to the ntfy alert topic. Status:
+  `/var/lib/terra-backend-backup/status/terra-backend` and `…/terra-backend-check` on the host.

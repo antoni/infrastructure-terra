@@ -1,7 +1,7 @@
 ---
 # The Mountain Map backend on one host: Docker, GlitchTip, terra's project in it (heartbeat monitors and the alert
 # rule, files/terra-glitchtip.py), then PostGIS, the migrations and the avalanche feed workers, which report to
-# GlitchTip over its shared network, and Umami. Every role comes from the shared roles (antoni/roles, pinned in
+# GlitchTip over its shared network, their database's backups, and Umami. Every role comes from the shared roles (antoni/roles, pinned in
 # requirements.yml) or from Galaxy; nothing here is a role of its own.
 #
 # Settings: inventory/group_vars/terra_backend/vars.yml; secrets: vault.yml next to it (ansible-vault). The images
@@ -11,7 +11,7 @@
 #   ANSIBLE_VAULT_PASSWORD_FILE=~/.config/infrastructure-terra/vault-password \
 #     .venv/bin/ansible-playbook -i inventory/hosts.local.yml playbooks/terra_backend_host.yml
 #
-# Tags: docker, glitchtip, backend, umami.
+# Tags: docker, glitchtip, backend, backup, umami.
 - name: Terra backend host
   hosts: terra_backend
   become: true
@@ -69,6 +69,14 @@
         name: yourorg.shared_roles.terra_backend
         apply: {tags: [backend]}
       tags: [backend]
+
+    # The database's daily backup to B2 and the weekly check with a restore test (off until the B2 bucket exists:
+    # terra_backend_backup_enabled in group_vars).
+    - name: Back up the terra backend's database
+      ansible.builtin.include_role:
+        name: yourorg.shared_roles.terra_backend_backup
+        apply: {tags: [backup]}
+      tags: [backup]
 
     - name: Deploy Umami
       ansible.builtin.include_role:

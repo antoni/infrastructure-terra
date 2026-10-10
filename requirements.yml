@@ -13,4 +13,4 @@ collections:
   # namespace in that repository's galaxy.yml is still the template placeholder).
   - name: git+ssh://git@github.com/antoni/roles.git
     type: git
-    version: b0e78cf6b4f65383c95026f89f5d33d03d76190a
+    version: 3f5cf6b7c44aa1109fef3dd9cb8e942d86bc503a
