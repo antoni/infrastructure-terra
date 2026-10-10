@@ -1,4 +1,4 @@
-ansible-core>=2.19,<2.20
+ansible-core>=2.21,<2.22
 Jinja2>=3.1,<4
 PyYAML>=6,<7
 pmtiles>=3.7,<4
