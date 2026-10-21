@@ -4,7 +4,7 @@ Nothing here is verified by CI for now (terra: `finishing-plan.md`, "Act on now"
 
 | Command | What | Time |
 | --- | --- | --- |
-| `make check` | syntax of every playbook (`site.yml` imports them all), whitespace | seconds |
+| `make check` | syntax of every playbook (`site.yml` imports them all), the staging and production inventories parse, whitespace | seconds |
 | `make lint` | yamllint, ansible-lint at the production profile | under a minute |
 | `make test` | the release validator's and pruner's unit tests | seconds |
 | `make rehearse` | the tile backend's release lifecycle against the role alone (`tests/rehearsal.py`) | about 2 minutes |

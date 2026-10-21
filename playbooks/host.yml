@@ -39,6 +39,22 @@
         quiet: true
       tags: [always]
 
+    - name: Refuse placeholder names when Let's Encrypt issues the certificates
+      ansible.builtin.assert:
+        that:
+          - reverse_proxy_certificates | select('search', '(REPLACE|\\.example$|(^|\\.)example\\.(com|org|net)$|\\.invalid$|\\.test$)')
+            | list | length == 0
+        fail_msg: >-
+          Placeholder names in reverse_proxy_certificates ({{ reverse_proxy_certificates | join(', ') }}): set the
+          environment's terra_domain (group_vars/staging.yml or production.yml) or the host's names first; the
+          product's domain is not decided yet (docs/inventories.md).
+        quiet: true
+      when:
+        - terra_host_reverse_proxy | bool
+        - reverse_proxy_manage_certificates | default(false) | bool
+        - reverse_proxy_certificate_mode | default('letsencrypt_nginx') == 'letsencrypt_nginx'
+      tags: [always]
+
     - name: Refuse the proxy role's placeholder e-mail address when it manages certificates
       ansible.builtin.assert:
         that:

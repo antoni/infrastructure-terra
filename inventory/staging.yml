@@ -1,0 +1,25 @@
+---
+# Staging: the same playbooks as production, on a host of its own, with its own names and Firebase project
+# (group_vars/staging.yml). A placeholder until the host is chosen (finishing-plan.md, "Decisions only you can make":
+# one or two hosts, which provider, an EU data centre). docs/inventories.md.
+#
+#   .venv/bin/ansible-playbook -i inventory/staging.yml playbooks/site.yml --check --diff
+#
+# The administrators' keys, the Let's Encrypt address and the SSH user are per host: set them here (they are not
+# secrets) or in host_vars/<host>.yml, and replace REPLACE_WITH_* before the first run.
+all:
+  children:
+    staging:
+      children:
+        tile_backend:
+          hosts:
+            staging-1:
+              ansible_host: REPLACE_WITH_STAGING_HOST
+              ansible_user: REPLACE_WITH_ADMIN_USER
+              host_base_hostname: staging-1
+        terra_backend:
+          hosts:
+            staging-1: {}
+        terra_web:
+          hosts:
+            staging-1: {}

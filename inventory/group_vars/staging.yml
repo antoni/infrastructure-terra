@@ -1,0 +1,15 @@
+---
+# The staging environment (inventory/staging.yml). Only what differs from production; every other setting is shared
+# (group_vars/all, the groups' files). Environment values live in this group, never in the function groups
+# (tile_backend, terra_backend, ...), whose variables would win over it.
+terra_environment: staging
+# Placeholder: the product's domain is not decided. One level below it for every name (Cloudflare's free certificate
+# covers *.<domain> only).
+terra_domain: REPLACE_WITH_DOMAIN.example
+terra_api_domain: "staging-api.{{ terra_domain }}"
+terra_web_domain: "staging.{{ terra_domain }}"
+terra_tiles_domain: "staging-tiles.{{ terra_domain }}"
+# Staging's own Firebase project, so test accounts never mix with real ones.
+terra_firebase_project_id: REPLACE_WITH_STAGING_FIREBASE_PROJECT
+# Backups only where real data is (production).
+terra_backups_enabled: false

@@ -1,18 +1,34 @@
 ---
+# A private inventory for one host running everything (the rehearsal VPS's layout): copy to hosts.local.yml (git-ignored)
+# and fill in. Staging and production have inventories of their own (inventory/staging.yml, production.yml;
+# docs/inventories.md).
 all:
   children:
     tile_backend:
       hosts:
         tiles:
           ansible_host: REPLACE_WITH_HOST
+          # The administrator below, once the host has been moved off root (docs/host-roles.md).
           ansible_user: REPLACE_WITH_SSH_USER
-          # The public name of the origin. Its DNS record must point at the host before the first run, so
-          # that Let's Encrypt can issue the certificate.
+          host_base_hostname: REPLACE_WITH_HOSTNAME
+          # Administrators with their public keys: root and password logins are switched off.
+          ssh_hardening_admins:
+            - name: REPLACE_WITH_SSH_USER
+              authorized_keys: ["ssh-ed25519 AAAA... REPLACE_WITH_YOUR_KEY"]
+          # The public names. Their DNS records must point at the host before the first run, so that Let's Encrypt
+          # can issue the certificates; the tiles' name may be proxied by Cloudflare, the others never.
           mountain_tile_backend_domain: tiles.example.com
-          # Where Let's Encrypt writes expiry warnings. The playbook refuses an @example.* address.
+          terra_api_domain: api.example.com
+          terra_web_domain: example.com
+          terra_firebase_project_id: REPLACE_WITH_FIREBASE_PROJECT
+          # Where Let's Encrypt writes expiry warnings. The playbooks refuse an @example.* address.
           reverse_proxy_email: ops@REPLACE_WITH_YOUR_DOMAIN
-    # The Mountain Map backend (playbooks/terra_backend_host.yml): PostGIS, the feed workers, GlitchTip, Umami.
+    # The Mountain Map backend (playbooks/terra_backend_host.yml): PostGIS, the feed workers, GlitchTip, Umami, the API.
     # Settings and secrets for the group: inventory/group_vars/terra_backend/. Here on the same host as the tiles.
     terra_backend:
+      hosts:
+        tiles: {}
+    # The web app (playbooks/terra_web_host.yml), /api forwarded to the API on the same host.
+    terra_web:
       hosts:
         tiles: {}

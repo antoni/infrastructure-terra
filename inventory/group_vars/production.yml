@@ -1,0 +1,15 @@
+---
+# The production environment (inventory/production.yml). Environment values live in this group, never in the function
+# groups (tile_backend, terra_backend, ...), whose variables would win over it.
+terra_environment: production
+# Placeholder: the product's domain is not decided (finishing-plan.md, "Decisions only you can make").
+terra_domain: REPLACE_WITH_DOMAIN.example
+terra_api_domain: "api.{{ terra_domain }}"
+terra_web_domain: "{{ terra_domain }}"
+terra_tiles_domain: "tiles.{{ terra_domain }}"
+terra_firebase_project_id: REPLACE_WITH_PRODUCTION_FIREBASE_PROJECT
+# true once the tiles' name is proxied by Cloudflare (the zone on Cloudflare, a Cache Rule for tiles and release files:
+# technical plan, "CDN plan and cost").
+terra_tiles_behind_cloudflare: false
+# On once the B2 bucket and key are in the vault (docs/backups.md).
+terra_backups_enabled: false

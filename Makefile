@@ -20,6 +20,8 @@ $(SHARED_ROLES):
 check: $(SHARED_ROLES)
 	.venv/bin/ansible-playbook --syntax-check playbooks/mountain_tile_backend.yml
 	.venv/bin/ansible-playbook --syntax-check playbooks/site.yml
+	for inventory in inventory/staging.yml inventory/production.yml; do \
+	  .venv/bin/ansible-inventory -i $$inventory --graph >/dev/null || exit 1; done
 	git diff --check
 
 lint:

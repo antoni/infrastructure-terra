@@ -1,0 +1,31 @@
+---
+# Production: the tile origin, the backend (PostGIS, feed workers, GlitchTip, Umami, the API) and the web app on one EU
+# host, as the plan has it for the MVP, and a monitor host elsewhere that watches it (playbooks/monitor.yml).
+# Placeholders until the hosts are chosen; group_vars/production.yml has the environment's names. docs/inventories.md.
+#
+#   .venv/bin/ansible-playbook -i inventory/production.yml playbooks/site.yml --check --diff
+#
+# Replace REPLACE_WITH_* before the first run; the administrators' keys go here or in host_vars/<host>.yml.
+all:
+  children:
+    production:
+      children:
+        tile_backend:
+          hosts:
+            prod-1:
+              ansible_host: REPLACE_WITH_PRODUCTION_HOST
+              ansible_user: REPLACE_WITH_ADMIN_USER
+              host_base_hostname: prod-1
+        terra_backend:
+          hosts:
+            prod-1: {}
+        terra_web:
+          hosts:
+            prod-1: {}
+        # Another provider or region than prod-1, so that its outage is seen.
+        monitor:
+          hosts:
+            monitor-1:
+              ansible_host: REPLACE_WITH_MONITOR_HOST
+              ansible_user: REPLACE_WITH_ADMIN_USER
+              host_base_hostname: monitor-1

@@ -7,10 +7,10 @@
 
 # --- Environment and public names ---------------------------------------------------------------------------------
 # rehearsal (the throwaway VPS in hosts.local.yml, and the local container rehearsals), staging or production
-# (inventories of their own, later).
+# (inventory/staging.yml, inventory/production.yml set it through their group's variables).
 terra_environment: rehearsal
 # The product's domain is not decided yet (finishing-plan.md, "Decisions only you can make"). The names below derive
-# from it; an inventory sets it. "" leaves the API and web vhosts unconfigured, and
+# from it; staging and production set it in their group variables. "" leaves the API and web vhosts unconfigured, and
 # their roles refuse to run without a name.
 terra_domain: ""
 # One level below the domain, never two: Cloudflare's free certificate covers *.<domain> only, so a proxied name such
