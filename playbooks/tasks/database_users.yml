@@ -1,0 +1,108 @@
+---
+# The services' own database users (terra: migration 00013, the NOLOGIN role terra_app: read and write the data, not the
+# schema). The API and the feed workers log in as users of their own that are members of terra_app; the database's owner
+# runs only the migrations. Included by terra_backend_host.yml after the terra backend is deployed (the migrations have
+# run, so terra_app exists). docs/terra-api.md, "The database".
+#
+# The terra_backend role gives the feed workers the owner's DATABASE_URL and has no setting for another one (reported
+# for antoni/roles), so a Compose override file next to its compose.yml sets theirs; Compose reads compose.override.yml
+# by itself, the role's own runs included. On a host's very first deploy the feed workers start as the owner, then are
+# recreated with their user here.
+- name: Require the database users' passwords in the vault
+  ansible.builtin.assert:
+    that:
+      - vault_terra_api_database_password is defined
+      - vault_terra_feeds_database_password is defined
+    fail_msg: >-
+      Add vault_terra_api_database_password and vault_terra_feeds_database_password to
+      inventory/group_vars/terra_backend/vault.yml (ansible-vault edit; docs/terra-api.md, "The database"), or set
+      terra_database_users_enabled: false to keep the services on the owner.
+    quiet: true
+
+- name: Check the database users' settings
+  ansible.builtin.assert:
+    that:
+      - item.name is match('^[a-z][a-z0-9_]{2,30}$')
+      - item.name not in ['terra', 'terra_app', 'postgres']
+      - item.password is match('^[A-Za-z0-9._~-]{24,}$')
+    fail_msg: >-
+      Database user {{ item.name }}: a name of lower-case letters, digits and _, and a password of at least 24 letters,
+      digits or ._~- (no quoting or URL escaping needed), from the vault (vault_terra_api_database_password,
+      vault_terra_feeds_database_password: docs/terra-api.md, "The database").
+    quiet: true
+  loop: "{{ terra_database_users | dict2items(key_name='service', value_name='user') | map(attribute='user') | list }}"
+  loop_control:
+    label: "{{ item.name }}"
+  no_log: true
+
+- name: Require the services' role from the migrations
+  ansible.builtin.command:
+    argv: [docker, compose, --project-directory, "{{ terra_backend_project_dir }}", exec, -T, postgres,
+           psql, -U, "{{ terra_backend_postgres_user }}", -d, "{{ terra_backend_postgres_db }}", -Atc,
+           "SELECT count(*) FROM pg_roles WHERE rolname = 'terra_app'"]
+  register: terra_database_app_role
+  changed_when: false
+  check_mode: false
+  failed_when: terra_database_app_role.rc != 0 or terra_database_app_role.stdout | trim != '1'
+
+# A user that logs in with its password and is a member of terra_app needs nothing; otherwise it is created or its
+# password and membership set. The passwords go to psql on its standard input, never on a command line.
+- name: Check that each user logs in and is a member of terra_app
+  ansible.builtin.command:
+    argv: [docker, compose, --project-directory, "{{ terra_backend_project_dir }}", exec, -T, -e, PGPASSWORD, postgres,
+           psql, -h, 127.0.0.1, -U, "{{ item.value.name }}", -d, "{{ terra_backend_postgres_db }}", -Atc,
+           "SELECT pg_has_role(current_user, 'terra_app', 'MEMBER')"]
+  environment:
+    PGPASSWORD: "{{ item.value.password }}"
+  loop: "{{ terra_database_users | dict2items }}"
+  loop_control:
+    label: "{{ item.value.name }}"
+  register: terra_database_user_login
+  changed_when: false
+  failed_when: false
+  check_mode: false
+  no_log: true
+
+- name: Create the users, or set their passwords and membership
+  ansible.builtin.command:
+    argv: [docker, compose, --project-directory, "{{ terra_backend_project_dir }}", exec, -T, postgres,
+           psql, -U, "{{ terra_backend_postgres_user }}", -d, "{{ terra_backend_postgres_db }}", -v, ON_ERROR_STOP=1, -q]
+    stdin: |
+      DO $$
+      BEGIN
+        IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname = '{{ item.item.value.name }}') THEN
+          CREATE ROLE {{ item.item.value.name }} LOGIN;
+        END IF;
+      END
+      $$;
+      ALTER ROLE {{ item.item.value.name }} LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE PASSWORD '{{ item.item.value.password }}';
+      GRANT terra_app TO {{ item.item.value.name }};
+  loop: "{{ terra_database_user_login.results }}"
+  loop_control:
+    label: "{{ item.item.value.name }}"
+  when: item.rc != 0 or item.stdout | trim != 't'
+  changed_when: true
+  no_log: true
+
+- name: Give the feed workers their own user (a Compose override next to the terra backend's compose.yml)
+  ansible.builtin.copy:
+    dest: "{{ terra_backend_project_dir }}/compose.override.yml"
+    owner: root
+    group: root
+    mode: "0600"
+    content: |
+      # Managed by Ansible (infrastructure-terra, playbooks/tasks/database_users.yml): the feed workers log in as their
+      # own member of terra_app, not as the database's owner, which the terra_backend role gives every service.
+      services:
+        feed-workers:
+          environment:
+            DATABASE_URL: "{{ terra_database_feeds_url }}"
+  vars:
+    terra_database_feeds_url: >-
+      {{ 'postgres://' ~ terra_database_users.feeds.name ~ ':' ~ terra_database_users.feeds.password
+         ~ '@terra-backend-postgres:5432/' ~ terra_backend_postgres_db ~ '?sslmode=disable' }}
+  notify: Recreate the feed workers with their database user
+  no_log: true
+
+- name: Recreate the feed workers with their user now
+  ansible.builtin.meta: flush_handlers

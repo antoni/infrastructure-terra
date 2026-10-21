@@ -28,8 +28,8 @@ What differs from a real host, on purpose:
 - The certificate is self-signed for `tiles.rehearsal.test`, `api.rehearsal.test`, `web.rehearsal.test` (manual
   certificate mode, as on the throwaway VPS); Let's Encrypt cannot reach a container.
 - Secrets are stand-ins written into the rehearsal's inventory, never the vault; GlitchTip and Umami are left out
-  (`terra_glitchtip_enabled`, `terra_umami_enabled`), and the API starts against the Firebase Auth emulator's address
-  (no service account).
+  (`terra_glitchtip_enabled`, `terra_umami_enabled`). The API starts with a Firebase project ID and no service account,
+  as a deployment without the key would.
 - The feed workers read a local stand-in provider (approved, publishing nothing: every bulletin is a 404, as before a
   season) instead of HZS, so no warning service is contacted. It has no zones: the feed workers take those only from an
   https base pinned to a commit (gitlab.com's EAWS repository), which a rehearsal does not reach.
@@ -52,7 +52,9 @@ What differs from a real host, on purpose:
    migrations, the feed workers, the API) and `terra_web_host.yml`; all three again with nothing changed. From outside
    the host (curl to its published ports, through UFW and nginx): the tile origin's health, capabilities and a tile; the
    API's health, the HTTP redirect, the active release's capabilities with HSTS, bulletins and zones read from PostGIS,
-   the stand-in provider recorded by the feed workers with its fetch time, a terrain query whose elevation, slope and
+   the stand-in provider recorded by the feed workers with its fetch time, the database's client sessions only
+   `terra_api` and `terra_feeds` (not the owner), `terra_api` refused `CREATE TABLE`, the API container healthy by its
+   own health check, a terrain query whose elevation, slope and
    aspect match the fixture's (GDAL reading the COG through the read-only release mount), 401 for `/api/me`, 404 outside
    `/api/`; the web app's page with `no-cache`, the SPA fallback, a hashed file `immutable` and gzipped, MapLibre's
    `.mjs` as JavaScript, `sw.js` revalidated, a 404 for a missing file, `/api` through the web app. Then a second web

@@ -56,6 +56,7 @@ PHASES = ["host", "stack", "backup", "cloudflare", "monitor"]
 RELEASE = "synthetic-stack"
 # A database password the terra_backend role accepts (letters, digits, ._~-, 24 or more).
 DB_PASSWORD = "rehearsal-only-password-0123456789"
+API_DB_PASSWORD = "rehearsal-only-api-password-0123456789"
 
 
 def log(message):
@@ -189,9 +190,9 @@ def inventory(ports, monitor_ports=None, user="root"):
         "terra_glitchtip_enabled": False,
         "terra_umami_enabled": False,
         "terra_backend_feeds_providers_file": str(WORK / "providers.yaml"),
-        # No Firebase service account in a rehearsal: the Admin SDK starts against the (absent) emulator instead.
-        "terra_api_firebase_auth_emulator_host": "127.0.0.1:9099",
-        "terra_api_allow_auth_emulator": True,
+        # The services' own database users (terra's migration 00013).
+        "vault_terra_api_database_password": API_DB_PASSWORD,
+        "vault_terra_feeds_database_password": "rehearsal-only-feeds-password-0123456789",
     }, sort_keys=False))
     return inv / "hosts.yml"
 
@@ -417,6 +418,16 @@ def smoke_stack(ports):
                     "-Atc", "SELECT id || ' ' || coalesce(last_fetched_at::text, 'never') FROM feeds.bulletin_providers").stdout
     print(providers)
     expect("rehearsal" in providers, "feed workers: the providers file reached PostGIS (the migrations' schema)")
+    sessions = docker_exec(STACK, "docker", "exec", "terra_backend-postgres-1", "psql", "-U", "terra", "-d", "terra", "-Atc",
+                           "SELECT string_agg(DISTINCT usename, ',' ORDER BY usename) FROM pg_stat_activity "
+                           "WHERE datname = 'terra' AND backend_type = 'client backend' AND pid <> pg_backend_pid()").stdout.strip()
+    expect(sessions == "terra_api,terra_feeds", f"the API and the feed workers log in as their own users, not the owner ({sessions})")
+    ddl = docker_exec(STACK, "docker", "exec", "-e", f"PGPASSWORD={API_DB_PASSWORD}", "terra_backend-postgres-1", "psql",
+                      "-h", "127.0.0.1", "-U", "terra_api", "-d", "terra", "-c", "CREATE TABLE library.rehearsal_probe (id int)",
+                      check=False)
+    expect(ddl.returncode != 0 and "permission denied" in ddl.stdout, "the API's user may not change the schema")
+    health = docker_exec(STACK, "docker", "inspect", "--format", "{{.State.Health.Status}}", "terra_api-api-1").stdout.strip()
+    expect(health == "healthy", "API: the image's own health check (api -healthcheck) reports healthy")
     point = curl(ports, NAMES["api"], f"/api/terrain/point?lat={TERRAIN_POINT['lat']}&lng={TERRAIN_POINT['lng']}")
     values = json.loads(point.rsplit("\n", 1)[0]) if status(point) == 200 else {}
     expect(all(abs((values.get(k) or -1e9) - TERRAIN_POINT[k]) < 0.01 for k in ("elevation", "slope", "aspect")),
@@ -434,7 +445,8 @@ def smoke_web(ports):
     asset = next(part.split('"')[0] for part in page.split('src="')[1:] if part.startswith("/assets/"))
     headers = curl(ports, NAMES["web"], asset, "-D", "-", "-o", "/dev/null", "-H", "Accept-Encoding: gzip")
     expect("immutable" in headers and "content-encoding: gzip" in headers.lower(), "web: hashed files cached for good, gzipped")
-    vendor = curl(ports, NAMES["web"], "/vendor/maplibre-gl@6.11.2/maplibre-gl.mjs", "-D", "-", "-o", "/dev/null")
+    module = next(part.split('"')[0] for part in page.split('href="')[1:] if part.startswith("/vendor/"))
+    vendor = curl(ports, NAMES["web"], module, "-D", "-", "-o", "/dev/null")
     expect("content-type: application/javascript" in vendor.lower(), "web: MapLibre's .mjs modules as JavaScript")
     expect("cache-control: no-cache" in curl(ports, NAMES["web"], "/sw.js", "-D", "-", "-o", "/dev/null").lower(),
            "web: the service worker is revalidated")

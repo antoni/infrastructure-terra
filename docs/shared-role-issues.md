@@ -68,7 +68,8 @@ repository does not edit `antoni/roles`; each issue says what the deployment doe
   credentials and `templates/docker-compose.yml.j2:62,76` gives it to the migrations and the feed workers alike. terra's
   migration 00013 adds `terra_app` (data, not schema) for the services; the role could take
   `terra_backend_feed_workers_database_user` and `_password` (and create the user, a member of `terra_app`, after the
-  migrations). Here meanwhile: the feed workers connect as the owner.
+  migrations). Here meanwhile: `playbooks/tasks/database_users.yml` creates the users and sets the feed workers' URL in a
+  `compose.override.yml`.
 - **terra_backend_backup: the default counted tables.** `terra_backend_backup_counted_tables` lists the bulletin tables
   only; with the API in the same database the users' tables belong there too (`identity.users`, `library.routes`, ...).
   Here: set in `group_vars/terra_backend/vars.yml`.

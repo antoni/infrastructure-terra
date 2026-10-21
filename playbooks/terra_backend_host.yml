@@ -22,6 +22,13 @@
 - name: Terra backend
   hosts: terra_backend
   become: true
+  handlers:
+    # playbooks/tasks/database_users.yml: the feed workers' URL changed in compose.override.yml.
+    - name: Recreate the feed workers with their database user
+      ansible.builtin.command:
+        argv: [docker, compose, --project-directory, "{{ terra_backend_project_dir }}", --project-name,
+               "{{ terra_backend_compose_project }}", up, --detach, --no-deps, feed-workers]
+      changed_when: true
   tasks:
     - name: Deploy GlitchTip
       ansible.builtin.include_role:
@@ -76,6 +83,13 @@
 
     # The database's daily backup to B2 and the weekly check with a restore test (off until the B2 bucket exists:
     # terra_backend_backup_enabled in group_vars).
+    - name: Give the API and the feed workers database users of their own
+      ansible.builtin.include_tasks:
+        file: tasks/database_users.yml
+        apply: {tags: [backend, api]}
+      when: terra_database_users_enabled | bool
+      tags: [backend, api]
+
     # terra_backend writes compose.yml, but terra_backend_backup requires a regular file named docker-compose.yml in its
     # project directory (both at the pinned commit; reported for antoni/roles), and two Compose files in one directory
     # make Compose warn into the output the backup script parses. So the backup role gets a directory of its own, named

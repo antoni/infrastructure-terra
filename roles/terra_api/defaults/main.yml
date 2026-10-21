@@ -36,9 +36,10 @@ terra_api_capabilities_file: /srv/releases/current/capabilities.json
 terra_api_auth_provider: firebase
 # Required with Firebase: the project ID (not a secret).
 terra_api_firebase_project_id: ""
-# The service account's JSON key (Firebase console, Project settings, Service accounts), from Ansible Vault. The Admin
-# SDK will not start without Google credentials, and deleting an account (DELETE /api/me) needs them. Written to a file
-# only the API's user reads, named by GOOGLE_APPLICATION_CREDENTIALS.
+# The service account's JSON key (Firebase console, Project settings, Service accounts), from Ansible Vault; optional.
+# Tokens are verified with the project ID alone; deleting an account at Firebase (part of DELETE /api/me) needs the key
+# and answers accounts_unavailable (503) without it. Written to a file only the API's group reads, named by
+# GOOGLE_APPLICATION_CREDENTIALS.
 terra_api_firebase_credentials: ""
 # Tests only: the Firebase Auth emulator's host:port. The SDK then needs no credentials and accepts emulator tokens,
 # so it must never be set on a real deployment (the role refuses it outside the rehearsal environment).
@@ -52,6 +53,16 @@ terra_api_telemetry_error_dsn: ""
 terra_api_telemetry_error_sample_rate: ""
 terra_api_telemetry_performance_sample_rate: ""
 terra_api_telemetry_min_level: ""
+
+# --- Access and limits in the API itself ----------------------------------------------------------------------------------
+# Invite-only: an account's library stays closed until it redeems a code (terra: apps/invites).
+terra_api_invite_only: false
+# The API's own per-client limits read X-Real-IP, which the vhost sets: the client's address. Without it every client
+# would share the one limit of nginx's 127.0.0.1. false only when nothing in front sets the header.
+terra_api_trust_proxy: true
+# Requests per minute per client; "" keeps the API's defaults, 0 turns a limit off.
+terra_api_reads_per_minute: ""
+terra_api_writes_per_minute: ""
 
 # More environment variables, {NAME: value}.
 terra_api_extra_env: {}

@@ -8,7 +8,7 @@ services:
     env_file: [api.env]
     ports:
       - "{{ terra_api_bind_address }}:{{ terra_api_host_port }}:8080"
-    # The image has no shell or HTTP client for a health check; the role checks /healthz from the host.
+    # The image's HEALTHCHECK (`/api -healthcheck`, which asks its own /healthz) marks it healthy; the role waits for it.
     read_only: true
     tmpfs:
       - /tmp

@@ -13,6 +13,13 @@ terra_umami_enabled: true
 terra_api_enabled: true
 
 # --- The terra backend (terra_backend) -------------------------------------------------------------------------------
+# The role's defaults, set here too because the playbook's own tasks (the database users, the backups' view of the
+# project) need them.
+terra_backend_project_dir: /opt/terra_backend
+terra_backend_compose_project: terra_backend
+terra_backend_postgres_db: terra
+# The database's owner: only the migrations log in as it.
+terra_backend_postgres_user: terra
 terra_backend_postgres_password: "{{ vault_terra_backend_postgres_password }}"
 # The address the feed workers give the warning services in their User-Agent.
 terra_backend_feeds_contact: "{{ vault_terra_backend_feeds_contact }}"
@@ -91,24 +98,36 @@ umami_app_secret: "{{ vault_umami_app_secret }}"
 umami_db_password: "{{ vault_umami_db_password }}"
 umami_admin_password: "{{ vault_umami_admin_password }}"
 
+# --- The services' database users (playbooks/tasks/database_users.yml) ---------------------------------------------------
+# The API and the feed workers log in as users of their own, members of terra_app (terra's migration 00013: read and
+# write the data, not the schema); the owner above runs only the migrations. Their passwords go in the vault (letters,
+# digits and ._~-, at least 24): docs/terra-api.md, "The database". false keeps every service on the owner, for a host
+# whose migrations predate 00013.
+terra_database_users_enabled: true
+terra_database_users:
+  api: {name: terra_api, password: "{{ vault_terra_api_database_password }}"}
+  feeds: {name: terra_feeds, password: "{{ vault_terra_feeds_database_password }}"}
+
 # --- The API (roles/terra_api) --------------------------------------------------------------------------------------------
 # Built from terra (apps/api/Dockerfile) and, until CI publishes images, loaded from a docker save archive in .images/.
 # It needs the schema of its own commit: deploy it with terra_backend_migrate_image (and the feed workers) of the same
-# commit. The tags above still name the migrations deployed on the VPS (2026-10-10); terra deploys 00004-00009 after the
+# commit. The tags above still name the migrations deployed on the VPS (2026-10-10); terra deploys 00004-00013 after the
 # day-long rehearsal gate (docs/avalanche.md, G1 step 2), and the API with them. The local rehearsal runs all three at
 # this tag (docs/rehearsal.md).
-terra_api_image: terra-api:b1feec075215
+terra_api_image: terra-api:b54b97569adf
 terra_api_image_archives:
   - image: "{{ terra_api_image }}"
     archive: "{{ playbook_dir }}/../.images/{{ terra_api_image | replace(':', '-') }}.tar.gz"
 # The database of the terra_backend deployment, over its internal network (Compose project terra_backend, network db).
-# The API connects as the database's owner for now; a role of its own with only the grants it needs is for terra's
-# migrations to create (docs/terra-api.md, "Not done yet").
-terra_api_networks: ["{{ terra_backend_compose_project | default('terra_backend') }}_db"]
-terra_api_database_user: "{{ terra_backend_postgres_user | default('terra') }}"
-terra_api_database_name: "{{ terra_backend_postgres_db | default('terra') }}"
+terra_api_networks: ["{{ terra_backend_compose_project }}_db"]
 terra_api_database_url: >-
-  postgres://{{ terra_api_database_user }}:{{ terra_backend_postgres_password }}@terra-backend-postgres:5432/{{ terra_api_database_name }}?sslmode=disable
+  {{ 'postgres://' ~ terra_api_database_user.name ~ ':' ~ terra_api_database_user.password
+     ~ '@terra-backend-postgres:5432/' ~ terra_backend_postgres_db ~ '?sslmode=disable' }}
+terra_api_database_user: >-
+  {{ terra_database_users.api if terra_database_users_enabled | bool
+     else {'name': terra_backend_postgres_user, 'password': terra_backend_postgres_password} }}
+# Invite-only accounts for the MVP (terra: finishing-plan.md, phase 2a).
+terra_api_invite_only: true
 # The tile backend's release tree on this host (mountain_tile_backend_release_root, its default); terra_api_domain comes
 # from the environment (group_vars/all/host.yml).
 terra_api_release_root: /opt/mountain_tile_backend/releases

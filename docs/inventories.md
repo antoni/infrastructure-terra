@@ -59,11 +59,13 @@ The user's decisions and actions, none of which can be done from here:
 2. **The hosts**: one or two, which provider, an EU data centre confirmed. Replace `REPLACE_WITH_*` in the inventory:
    the address, the administrator's user name, and `ssh_hardening_admins` with the public keys (here or in
    `host_vars/<host>.yml`), `reverse_proxy_email` for Let's Encrypt. A monitor host with another provider or region.
-3. **Firebase**: a project per environment, its ID in `terra_firebase_project_id`, the service account's key in the vault
-   (docs/terra-api.md, "Firebase").
-4. **Backups**: the B2 bucket and key (docs/backups.md), then `terra_backups_enabled: true` in `production.yml`.
-5. **Monitoring**: the monitor host's vault file (docs/monitoring.md).
-6. **Secrets per environment**: `inventory/group_vars/terra_backend/vault.yml` holds the rehearsal VPS's secrets
+3. **Firebase**: a project per environment, its ID in `terra_firebase_project_id`; the service account's key in the vault
+   before accounts can be erased (docs/terra-api.md, "Firebase").
+4. **The services' database passwords**: `vault_terra_api_database_password` and `vault_terra_feeds_database_password`
+   (docs/terra-api.md, "The database").
+5. **Backups**: the B2 bucket and key (docs/backups.md), then `terra_backups_enabled: true` in `production.yml`.
+6. **Monitoring**: the monitor host's vault file (docs/monitoring.md).
+7. **Secrets per environment**: `inventory/group_vars/terra_backend/vault.yml` holds the rehearsal VPS's secrets
    (database, GlitchTip, Umami passwords, the Borg passphrase) and, being a function group's file, would win over any
    environment's. Before staging or production get theirs:
    1. in `hosts.local.yml`, put the VPS's groups under a `rehearsal` group (as `staging.yml` does with `staging`);
