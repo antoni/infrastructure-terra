@@ -7,6 +7,11 @@
 glitchtip_manage_docker: false
 umami_manage_docker: false
 
+# --- What runs here -------------------------------------------------------------------------------------------------
+terra_glitchtip_enabled: true
+terra_umami_enabled: true
+terra_api_enabled: true
+
 # --- The terra backend (terra_backend) -------------------------------------------------------------------------------
 terra_backend_postgres_password: "{{ vault_terra_backend_postgres_password }}"
 # The address the feed workers give the warning services in their User-Agent.
@@ -58,7 +63,7 @@ terra_glitchtip_feeds: {hzs: 900}
 # Alerts also go to this ntfy topic (the user's choice, 2026-10-10; public ntfy.sh, so anyone who knows the name can
 # read it).
 terra_glitchtip_ntfy_url: https://ntfy.sh/telomere-central
-terra_glitchtip_environment: rehearsal
+terra_glitchtip_environment: "{{ terra_environment }}"
 
 # --- Umami (umami) ----------------------------------------------------------------------------------------------------
 # On loopback, opened over an SSH tunnel (ssh -L 3000:127.0.0.1:3000 <host>) until it has a public name behind TLS.
@@ -67,3 +72,38 @@ umami_port: 3000
 umami_app_secret: "{{ vault_umami_app_secret }}"
 umami_db_password: "{{ vault_umami_db_password }}"
 umami_admin_password: "{{ vault_umami_admin_password }}"
+
+# --- The API (roles/terra_api) --------------------------------------------------------------------------------------------
+# Built from terra (apps/api/Dockerfile) and, until CI publishes images, loaded from a docker save archive in .images/.
+# It needs the schema of its own commit: deploy it with terra_backend_migrate_image (and the feed workers) of the same
+# commit. The tags above still name the migrations deployed on the VPS (2026-10-10); terra deploys 00004-00009 after the
+# day-long rehearsal gate (docs/avalanche.md, G1 step 2), and the API with them. The local rehearsal runs all three at
+# this tag (docs/rehearsal.md).
+terra_api_image: terra-api:b1feec075215
+terra_api_image_archives:
+  - image: "{{ terra_api_image }}"
+    archive: "{{ playbook_dir }}/../.images/{{ terra_api_image | replace(':', '-') }}.tar.gz"
+# The database of the terra_backend deployment, over its internal network (Compose project terra_backend, network db).
+# The API connects as the database's owner for now; a role of its own with only the grants it needs is for terra's
+# migrations to create (docs/terra-api.md, "Not done yet").
+terra_api_networks: ["{{ terra_backend_compose_project | default('terra_backend') }}_db"]
+terra_api_database_user: "{{ terra_backend_postgres_user | default('terra') }}"
+terra_api_database_name: "{{ terra_backend_postgres_db | default('terra') }}"
+terra_api_database_url: >-
+  postgres://{{ terra_api_database_user }}:{{ terra_backend_postgres_password }}@terra-backend-postgres:5432/{{ terra_api_database_name }}?sslmode=disable
+# The tile backend's release tree on this host (mountain_tile_backend_release_root, its default); terra_api_domain comes
+# from the environment (group_vars/all/host.yml).
+terra_api_release_root: /opt/mountain_tile_backend/releases
+# Firebase (decided 2026-09-29; docs/auth-provider.md in terra): the project ID is set per environment (staging and
+# production are separate Firebase projects); the service account's JSON key comes from the vault. Add it with
+#   ansible-vault edit inventory/group_vars/terra_backend/vault.yml
+# as vault_terra_api_firebase_credentials (the whole JSON, as a string): docs/terra-api.md, "Firebase".
+terra_api_firebase_project_id: "{{ terra_firebase_project_id | default('') }}"
+terra_api_firebase_credentials: "{{ vault_terra_api_firebase_credentials | default('') }}"
+# The certificate follows the proxy's settings, as the tile vhost's does (tile_backend.yml).
+terra_api_tls_certificate: >-
+  {{ reverse_proxy_ssl_certificate if (reverse_proxy_certificate_mode | default('letsencrypt_nginx')) == 'manual'
+     else '/etc/letsencrypt/live/' ~ terra_api_domain ~ '/fullchain.pem' }}
+terra_api_tls_certificate_key: >-
+  {{ reverse_proxy_ssl_certificate_key if (reverse_proxy_certificate_mode | default('letsencrypt_nginx')) == 'manual'
+     else '/etc/letsencrypt/live/' ~ terra_api_domain ~ '/privkey.pem' }}

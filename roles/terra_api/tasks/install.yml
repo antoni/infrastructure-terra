@@ -1,0 +1,116 @@
+---
+- name: Check the installed Compose version
+  ansible.builtin.command:
+    argv: [docker, compose, version, --short]
+  register: terra_api_compose_version
+  changed_when: false
+  check_mode: false
+
+- name: Require Docker Compose v2
+  ansible.builtin.assert:
+    that:
+      - (terra_api_compose_version.stdout | trim | regex_replace('^v', '')) is version('2.20.0', '>=')
+    fail_msg: "Docker Compose v2.20 or newer is required; found {{ terra_api_compose_version.stdout | trim }}."
+    quiet: true
+
+- name: Create the API's directories
+  ansible.builtin.file:
+    path: "{{ item.path }}"
+    state: directory
+    owner: root
+    group: "{{ item.group }}"
+    mode: "{{ item.mode }}"
+  loop:
+    - {path: "{{ terra_api_project_dir }}", group: root, mode: "0755"}
+    # The container's user reads the credentials through its group.
+    - {path: "{{ terra_api_project_dir }}/secrets", group: "{{ terra_api_container_uid }}", mode: "0750"}
+
+# --- The image: loaded from an archive the host lacks, otherwise pulled ---------------------------------------------------
+- name: Check which images are already on the host
+  ansible.builtin.command:
+    argv: [docker, image, inspect, --format, "{{ '{{' }}.Id{{ '}}' }}", "{{ item.image }}"]
+  register: terra_api_image_present
+  changed_when: false
+  failed_when: false
+  check_mode: false
+  loop: "{{ terra_api_image_archives }}"
+  loop_control:
+    label: "{{ item.image }}"
+
+- name: Copy missing image archives to the host
+  ansible.builtin.copy:
+    src: "{{ item.item.archive }}"
+    dest: "{{ terra_api_project_dir }}/{{ item.item.archive | basename }}"
+    mode: "0600"
+  loop: "{{ terra_api_image_present.results }}"
+  loop_control:
+    label: "{{ item.item.image }}"
+  when: item.rc != 0
+
+- name: Load missing images
+  ansible.builtin.command:
+    argv: [docker, image, load, --input, "{{ terra_api_project_dir }}/{{ item.item.archive | basename }}"]
+  loop: "{{ terra_api_image_present.results }}"
+  loop_control:
+    label: "{{ item.item.image }}"
+  when: item.rc != 0
+  changed_when: true
+
+- name: Remove copied image archives
+  ansible.builtin.file:
+    path: "{{ terra_api_project_dir }}/{{ item.item.archive | basename }}"
+    state: absent
+  loop: "{{ terra_api_image_present.results }}"
+  loop_control:
+    label: "{{ item.item.image }}"
+  when: item.rc != 0
+
+- name: Check for the API image
+  ansible.builtin.command:
+    argv: [docker, image, inspect, --format, "{{ '{{' }}.Id{{ '}}' }}", "{{ terra_api_image }}"]
+  register: terra_api_image_check
+  changed_when: false
+  failed_when: false
+  check_mode: false
+
+- name: Pull the API image when the host lacks it
+  ansible.builtin.command:
+    argv: [docker, image, pull, "{{ terra_api_image }}"]
+  when: terra_api_image_check.rc != 0
+  changed_when: true
+
+# --- Configuration ------------------------------------------------------------------------------------------------------------
+- name: Write the service account's key
+  ansible.builtin.copy:
+    dest: "{{ terra_api_project_dir }}/secrets/firebase-service-account.json"
+    content: "{{ terra_api_firebase_credentials if terra_api_firebase_credentials is string else (terra_api_firebase_credentials | to_json) }}"
+    owner: root
+    group: "{{ terra_api_container_uid }}"
+    mode: "0440"
+  when: terra_api_firebase_credentials | length > 0
+  no_log: true
+  register: terra_api_credentials_file
+
+- name: Remove a service account's key that is no longer set
+  ansible.builtin.file:
+    path: "{{ terra_api_project_dir }}/secrets/firebase-service-account.json"
+    state: absent
+  when: terra_api_firebase_credentials | length == 0
+
+- name: Write the API's environment
+  ansible.builtin.template:
+    src: api.env.j2
+    dest: "{{ terra_api_project_dir }}/api.env"
+    owner: root
+    group: root
+    mode: "0600"
+  no_log: true
+  register: terra_api_env_file
+
+- name: Write the Compose file
+  ansible.builtin.template:
+    src: compose.yml.j2
+    dest: "{{ terra_api_project_dir }}/compose.yml"
+    owner: root
+    group: root
+    mode: "0644"

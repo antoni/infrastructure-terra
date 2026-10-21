@@ -9,6 +9,7 @@ Nothing here is verified by CI for now (terra: `finishing-plan.md`, "Act on now"
 | `make test` | the release validator's and pruner's unit tests | seconds |
 | `make rehearse` | the tile backend's release lifecycle against the role alone (`tests/rehearsal.py`) | about 2 minutes |
 | `make rehearse-host` | the host base on a stand-in VPS (`tests/stack_rehearsal.py --phases host`) | about 25 minutes |
+| `make rehearse-stack` | the stack on stand-in hosts (`tests/stack_rehearsal.py`) | about 45 minutes |
 
 ## The stand-in VPS
 
@@ -17,7 +18,7 @@ over), Python, and `logrotate`, which Debian's server images have. The script ru
 mounted and `/var/lib/docker` and `/var/lib/containerd` on volumes, so Docker runs inside it: the stack's containers, its UFW rules and its sshd
 stay inside the container and never touch this machine (which runs services of its own). Ansible reaches it over SSH on
 a loopback port, as it would a VPS. A second container from the same image serves
-stand-in files to it. Each is capped like a small VPS (the stack 2 GB
+stand-in files (the warning service) to it. Each is capped like a small VPS (the stack 2 GB
 and 2 CPUs, the file server 256 MB), so a run leaves this machine room for its own services; run one
 rehearsal at a time, and `--clean` after a `--keep`.
 
@@ -26,7 +27,15 @@ What differs from a real host, on purpose:
 - `time_sync` refuses containers: the `time` tag is skipped. `sysctl_baseline` writes its file but applies nothing.
 - The certificate is self-signed for `tiles.rehearsal.test`, `api.rehearsal.test` (and `web.rehearsal.test`) (manual
   certificate mode, as on the throwaway VPS); Let's Encrypt cannot reach a container.
-- The containers fetch packages (Debian, Docker, CrowdSec) and images from
+- Secrets are stand-ins written into the rehearsal's inventory, never the vault; GlitchTip and Umami are left out
+  (`terra_glitchtip_enabled`, `terra_umami_enabled`), and the API starts against the Firebase Auth emulator's address
+  (no service account).
+- The feed workers read a local stand-in provider (approved, publishing nothing: every bulletin is a 404, as before a
+  season) instead of HZS, so no warning service is contacted. It has no zones: the feed workers take those only from an
+  https base pinned to a commit (gitlab.com's EAWS repository), which a rehearsal does not reach.
+- The release is the synthetic one `tests/rehearsal.py` makes, with the API's own terrain fixture added (terra:
+  `apps/api/internal/terrain/testdata`, three small analysis COGs), so a terrain query reads a real COG.
+- The containers fetch packages (Debian, Docker, CrowdSec) and images (PostGIS, nginx, go-pmtiles) from
   the internet, as a new VPS would.
 
 ## Phases of `tests/stack_rehearsal.py`
@@ -39,9 +48,33 @@ What differs from a real host, on purpose:
    `permitrootlogin no`, `passwordauthentication no`, `allowusers terra-admin`; UFW denies incoming and routed traffic by
    default and allows exactly 22 (limited), 80 and 443; CrowdSec and its bouncer, nginx, Docker and sshd run; the
    kernel settings file, journald's limits and the update timer are there.
+2. **stack**: a synthetic release copied to the host; `tile_backend_host.yml`, `terra_backend_host.yml` (PostGIS, the
+   migrations, the feed workers, the API); both again with nothing changed. From outside
+   the host (curl to its published ports, through UFW and nginx): the tile origin's health, capabilities and a tile; the
+   API's health, the HTTP redirect, the active release's capabilities with HSTS, bulletins and zones read from PostGIS,
+   the stand-in provider recorded by the feed workers with its fetch time, a terrain query whose elevation, slope and
+   aspect match the fixture's (GDAL reading the COG through the read-only release mount), 401 for `/api/me`, 404 outside
+   `/api/`.
 
 ```sh
-.venv/bin/python -u tests/stack_rehearsal.py --phases host --keep                # leave everything for a look
+.venv/bin/python -u tests/stack_rehearsal.py --phases host,stack --keep          # leave everything for a look
 docker exec -it terra-rehearsal-stack bash
+.venv/bin/python -u tests/stack_rehearsal.py --reuse --phases stack --keep        # run later phases on it again
 .venv/bin/python tests/stack_rehearsal.py --clean                                 # then remove it
 ```
+
+## Images
+
+The stack phase needs terra's API, migrate and feed-worker images of one commit, at the tag of `terra_api_image` in
+`inventory/group_vars/terra_backend/vars.yml` (the deployment's own migrate and feed-worker tags may lag behind it), as
+`docker save` archives in `.images/` (the script saves them from this machine's Docker when an archive is missing). Build them from a clean export of a terra commit, so that uncommitted work in the checkout does not leak in:
+
+```sh
+rev=$(git -C ../terra rev-parse HEAD); tag=${rev:0:12}; src=$(mktemp -d)
+git -C ../terra archive "$rev" | tar -x -C "$src"
+for app in api migrate feed-workers; do
+  docker build -f "$src/apps/$app/Dockerfile" --build-arg REVISION="$rev" -t "terra-$app:$tag" "$src"
+done
+```
+
+then set that tag in `terra_api_image`. Last run: terra `b1feec0` (2026-10-21), every phase passing.

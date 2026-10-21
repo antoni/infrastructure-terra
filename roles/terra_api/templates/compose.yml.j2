@@ -1,0 +1,43 @@
+# {{ ansible_managed }}
+# The terra API (roles/terra_api in infrastructure-terra).
+services:
+  api:
+    image: "{{ terra_api_image }}"
+    restart: unless-stopped
+    init: true
+    env_file: [api.env]
+    ports:
+      - "{{ terra_api_bind_address }}:{{ terra_api_host_port }}:8080"
+    # The image has no shell or HTTP client for a health check; the role checks /healthz from the host.
+    read_only: true
+    tmpfs:
+      - /tmp
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    mem_limit: "{{ terra_api_memory_limit }}"
+    pids_limit: {{ terra_api_pids_limit }}
+    logging:
+      driver: local
+      options:
+        max-size: "{{ terra_api_log_max_size }}"
+        max-file: "{{ terra_api_log_max_file }}"
+    volumes:
+      - "{{ terra_api_release_root }}:/srv/releases:ro"
+{% if terra_api_firebase_credentials | length > 0 %}
+      - "{{ terra_api_project_dir }}/secrets/firebase-service-account.json:/run/secrets/firebase-service-account.json:ro"
+{% endif %}
+    networks:
+      - default
+{% for net in terra_api_networks %}
+      - {{ net }}
+{% endfor %}
+{% if terra_api_networks | length > 0 %}
+
+networks:
+{% for net in terra_api_networks %}
+  {{ net }}:
+    external: true
+{% endfor %}
+{% endif %}

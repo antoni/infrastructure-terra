@@ -1,0 +1,105 @@
+# {{ ansible_managed }}
+# The terra API's vhost on the shared nginx (roles/terra_api): TLS, security headers, per-client limits and forwarding
+# to the container on loopback. Its own name, not proxied by Cloudflare: requests with user data reach the EU host
+# directly. Everything it needs is in this file.
+{% macro forward() %}
+        proxy_http_version 1.1;
+        proxy_set_header Connection        "";
+        proxy_set_header Host              $host;
+        proxy_set_header X-Real-IP         $remote_addr;
+        proxy_set_header X-Forwarded-For   $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_set_header X-Forwarded-Host  $host;
+        proxy_redirect off;
+{% endmacro %}
+{% if terra_api_rate_limit_enabled | bool %}
+limit_req_zone  $binary_remote_addr zone=terra_api_req:10m rate={{ terra_api_rate_limit_requests_per_second }}r/s;
+limit_conn_zone $binary_remote_addr zone=terra_api_conn:10m;
+
+{% endif %}
+upstream terra_api {
+    server {{ '127.0.0.1' if terra_api_bind_address == 'localhost' else terra_api_bind_address }}:{{ terra_api_host_port }};
+{% if terra_api_upstream_keepalive | int > 0 %}
+    keepalive {{ terra_api_upstream_keepalive }};
+{% endif %}
+}
+
+{% if terra_api_public_scheme == 'https' %}
+server {
+    listen 80;
+{% if terra_api_listen_ipv6 | bool %}
+    listen [::]:80;
+{% endif %}
+    server_name {{ terra_api_domain }};
+
+    location / {
+        return 301 https://$host$request_uri;
+    }
+}
+
+server {
+{% if terra_api_nginx_http2_directive | bool %}
+    listen 443 ssl;
+{% if terra_api_listen_ipv6 | bool %}
+    listen [::]:443 ssl;
+{% endif %}
+    http2 on;
+{% else %}
+    listen 443 ssl http2;
+{% if terra_api_listen_ipv6 | bool %}
+    listen [::]:443 ssl http2;
+{% endif %}
+{% endif %}
+    server_name {{ terra_api_domain }};
+
+    ssl_certificate     {{ terra_api_tls_certificate }};
+    ssl_certificate_key {{ terra_api_tls_certificate_key }};
+    ssl_protocols TLSv1.2 TLSv1.3;
+    ssl_session_timeout 1d;
+    ssl_session_cache shared:terra_api_ssl:10m;
+    ssl_session_tickets off;
+{% else %}
+server {
+    listen 80;
+{% if terra_api_listen_ipv6 | bool %}
+    listen [::]:80;
+{% endif %}
+    server_name {{ terra_api_domain }};
+{% endif %}
+
+    server_tokens off;
+    client_max_body_size {{ terra_api_client_max_body_size }};
+    add_header X-Content-Type-Options "nosniff" always;
+    add_header X-Frame-Options "DENY" always;
+    add_header Referrer-Policy "no-referrer" always;
+{% if terra_api_public_scheme == 'https' %}
+    add_header Strict-Transport-Security "max-age={{ terra_api_hsts_max_age }}" always;
+{% endif %}
+{% for cidr in terra_api_allow_cidrs %}
+    allow {{ cidr }};
+{% endfor %}
+{% if terra_api_allow_cidrs | length > 0 %}
+    deny all;
+{% endif %}
+
+    # Liveness for monitoring: no rate limit, no logging noise.
+    location = /healthz {
+        access_log off;
+{{ forward() }}        proxy_pass http://terra_api;
+    }
+
+    location /api/ {
+{% if terra_api_rate_limit_enabled | bool %}
+        limit_req  zone=terra_api_req burst={{ terra_api_rate_limit_burst }} nodelay;
+        limit_req_status 429;
+        limit_conn terra_api_conn {{ terra_api_rate_limit_connections }};
+        limit_conn_status 429;
+{% endif %}
+{{ forward() }}        proxy_pass http://terra_api;
+    }
+
+    # Nothing else is the API's.
+    location / {
+        return 404;
+    }
+}

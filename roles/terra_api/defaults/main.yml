@@ -1,0 +1,99 @@
+---
+# The terra API (terra: apps/api, built with apps/api/Dockerfile) on this host: one container on loopback, the
+# database of the terra_backend deployment over its internal network, the active data release mounted read-only from
+# the tile backend's release tree, and a vhost of its own on the shared nginx. docs/terra-api.md.
+
+# --- Where things live ------------------------------------------------------------------------------------------------
+terra_api_project_dir: /opt/terra_api
+terra_api_compose_project: terra_api
+
+# --- The image ----------------------------------------------------------------------------------------------------------
+# Required, no default: a registry reference pinned by digest, or a tag loaded from terra_api_image_archives.
+terra_api_image: ""
+# Until CI publishes the image: `docker save` archives on the controller, copied and loaded when the host lacks the
+# image. Each item: {archive: <controller path>, image: <the reference it holds>}.
+terra_api_image_archives: []
+
+# --- Where it listens ---------------------------------------------------------------------------------------------------
+# Loopback only: the shared nginx is the way in.
+terra_api_bind_address: 127.0.0.1
+terra_api_host_port: 8081
+
+# --- What it reads ------------------------------------------------------------------------------------------------------
+# postgres://user:password@host:5432/db?sslmode=disable; keep it in Ansible Vault. "" runs the API without a database
+# (saved routes, accounts and bulletins answer 503).
+terra_api_database_url: ""
+# Docker networks of other Compose projects the container joins: the terra backend's database network, which has no
+# route out (the API reaches the internet, for Firebase's keys, through its own default network). They must exist.
+terra_api_networks: []
+# The tile backend's release tree on this host, mounted read-only at /srv/releases; the API reads the active release's
+# capabilities.json and, next to it, manifest.json and the analysis COGs (its terrain queries). The `current` link is
+# relative, so it resolves inside the container too, and a release switch reaches the API without a restart.
+terra_api_release_root: /opt/mountain_tile_backend/releases
+terra_api_capabilities_file: /srv/releases/current/capabilities.json
+
+# --- Sign-in (docs/auth-provider.md in terra) -----------------------------------------------------------------------------
+terra_api_auth_provider: firebase
+# Required with Firebase: the project ID (not a secret).
+terra_api_firebase_project_id: ""
+# The service account's JSON key (Firebase console, Project settings, Service accounts), from Ansible Vault. The Admin
+# SDK will not start without Google credentials, and deleting an account (DELETE /api/me) needs them. Written to a file
+# only the API's user reads, named by GOOGLE_APPLICATION_CREDENTIALS.
+terra_api_firebase_credentials: ""
+# Tests only: the Firebase Auth emulator's host:port. The SDK then needs no credentials and accepts emulator tokens,
+# so it must never be set on a real deployment (the role refuses it outside the rehearsal environment).
+terra_api_firebase_auth_emulator_host: ""
+terra_api_allow_auth_emulator: false
+
+# --- Telemetry for the apps (added to /api/capabilities; terra: apps/api/internal/server/telemetry.go) --------------------
+# GlitchTip's public DSN for the apps' error reports; "" sends none (GlitchTip has no public name yet).
+terra_api_telemetry_error_dsn: ""
+# "" keeps the API's defaults (error reports 1, performance 0, level info).
+terra_api_telemetry_error_sample_rate: ""
+terra_api_telemetry_performance_sample_rate: ""
+terra_api_telemetry_min_level: ""
+
+# More environment variables, {NAME: value}.
+terra_api_extra_env: {}
+
+# --- The container ------------------------------------------------------------------------------------------------------
+terra_api_memory_limit: 1g
+terra_api_pids_limit: 256
+terra_api_log_max_size: 20m
+terra_api_log_max_file: "5"
+# The image's user (apps/api/Dockerfile), which must read the credentials file.
+terra_api_container_uid: 65532
+
+# --- Checks after deploying ---------------------------------------------------------------------------------------------
+terra_api_health_retries: 30
+terra_api_health_delay: 2
+# /api/capabilities must answer 200, which needs an active release under terra_api_release_root.
+terra_api_smoke_capabilities: true
+
+# --- The vhost on the shared nginx -------------------------------------------------------------------------------------
+# Its own name, not proxied by Cloudflare (technical plan, "Hosting and data residency"). The certificate files must
+# exist before the role runs (the reverse_proxy role obtains them). false publishes the API some other way.
+terra_api_manage_vhost: true
+terra_api_domain: ""
+terra_api_public_scheme: https
+terra_api_tls_certificate: "/etc/letsencrypt/live/{{ terra_api_domain }}/fullchain.pem"
+terra_api_tls_certificate_key: "/etc/letsencrypt/live/{{ terra_api_domain }}/privkey.pem"
+terra_api_nginx_sites_available_dir: /etc/nginx/sites-available
+terra_api_nginx_sites_enabled_dir: /etc/nginx/sites-enabled
+terra_api_nginx_service: nginx
+terra_api_nginx_vhost_name: "{{ terra_api_domain }}.conf"
+# true writes `http2 on;` (nginx 1.25.1 or newer); false keeps `listen 443 ssl http2;`.
+terra_api_nginx_http2_directive: false
+terra_api_listen_ipv6: "{{ (ansible_facts.default_ipv6 | default({})) | length > 0 }}"
+terra_api_hsts_max_age: 31536000
+terra_api_upstream_keepalive: 32
+# Route imports (GPX, KML, GeoJSON) are the largest requests.
+terra_api_client_max_body_size: 10m
+# Per client address: the API is not behind a CDN, so nginx sees real clients. A map view asks for terrain samples
+# while the pointer moves; the burst covers that. /healthz is never limited.
+terra_api_rate_limit_enabled: true
+terra_api_rate_limit_requests_per_second: 20
+terra_api_rate_limit_burst: 100
+terra_api_rate_limit_connections: 50
+# Limit the vhost to these networks (a private rehearsal); [] = everyone.
+terra_api_allow_cidrs: []

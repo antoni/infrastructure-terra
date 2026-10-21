@@ -2,8 +2,8 @@
 # The Mountain Map backend on one host: the host base (hardening, Docker, the shared nginx, CrowdSec: host.yml),
 # GlitchTip, terra's project in it (heartbeat monitors and the alert rule, files/terra-glitchtip.py), then PostGIS, the
 # migrations and the avalanche feed workers, which report to GlitchTip over its shared network, their database's
-# backups, and Umami. Every role comes from the shared roles (antoni/roles, pinned in requirements.yml) or from
-# Galaxy; nothing here is a role of its own.
+# backups, Umami, and the API behind the shared nginx on its own name (roles/terra_api, this repository's; the rest
+# comes from the shared roles, antoni/roles pinned in requirements.yml, or from Galaxy).
 #
 # Settings: inventory/group_vars/terra_backend/vars.yml; secrets: vault.yml next to it (ansible-vault). The images
 # are archives in .images/ until CI publishes them (docs/README.md, "The terra backend").
@@ -13,7 +13,7 @@
 #     .venv/bin/ansible-playbook -i inventory/hosts.local.yml playbooks/terra_backend_host.yml
 #
 # Tags: the host base's (host, or one of base, ssh, firewall, time, sysctl, logs, updates, docker, proxy, crowdsec),
-# glitchtip, backend, backup, umami.
+# glitchtip, backend, backup, umami, api.
 - name: Terra backend host base
   ansible.builtin.import_playbook: host.yml
   vars:
@@ -28,6 +28,7 @@
         name: yourorg.shared_roles.glitchtip
         public: true  # its defaults (install dir, project name) are used below
         apply: {tags: [glitchtip, backend]}
+      when: terra_glitchtip_enabled | bool
       tags: [glitchtip, backend]
 
     - name: Set up terra's project in GlitchTip
@@ -47,6 +48,7 @@
         (terra_glitchtip_setup.stdout | regex_search('TERRA_GLITCHTIP .*') | regex_replace('^TERRA_GLITCHTIP ', '')
         | from_json).created | length > 0
       no_log: true
+      when: terra_glitchtip_enabled | bool
       tags: [glitchtip, backend]
 
     - name: Point the feed workers at GlitchTip
@@ -63,6 +65,7 @@
                    | map('regex_replace', '^(.*)$', 'http://glitchtip:8000/api/0/organizations/terra/heartbeat_check/\1/'))) }}
         terra_backend_feed_workers_networks: ["{{ glitchtip_shared_network }}"]
       no_log: true
+      when: terra_glitchtip_enabled | bool
       tags: [glitchtip, backend]
 
     - name: Deploy the terra backend
@@ -83,4 +86,14 @@
       ansible.builtin.include_role:
         name: yourorg.shared_roles.umami
         apply: {tags: [umami]}
+      when: terra_umami_enabled | bool
       tags: [umami]
+
+    # On loopback, joined to the database's network, behind the shared nginx on terra_api_domain. It reads the active
+    # release from the tile backend's release tree on this host (group_vars/terra_backend/vars.yml).
+    - name: Deploy the API
+      ansible.builtin.include_role:
+        name: terra_api
+        apply: {tags: [api]}
+      when: terra_api_enabled | bool
+      tags: [api]

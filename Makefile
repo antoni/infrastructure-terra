@@ -1,4 +1,4 @@
-.PHONY: setup deps check lint test rehearse rehearse-host
+.PHONY: setup deps check lint test rehearse rehearse-host rehearse-stack
 
 # Controller: a virtualenv with Ansible and the test tools.
 setup:
@@ -38,3 +38,7 @@ rehearse: $(SHARED_ROLES)
 # The host base on a stand-in VPS in a container (docs/rehearsal.md; about 10 minutes).
 rehearse-host: $(SHARED_ROLES)
 	.venv/bin/python -u tests/stack_rehearsal.py --phases host
+
+# The whole stack on stand-in hosts in containers: host base, tile backend, PostGIS, migrations, feed workers, API (docs/rehearsal.md; needs terra's images and web build).
+rehearse-stack: $(SHARED_ROLES)
+	.venv/bin/python -u tests/stack_rehearsal.py

@@ -8,16 +8,24 @@ stack's containers, its firewall and its sshd never touch the machine running th
   host        playbooks/host.yml: a dry run on the fresh host, the move from root to a named administrator (the
               documented two runs), a repeat with no changes; then SSH (the administrator's key and sudo work, root and
               passwords are refused), UFW, CrowdSec, the kernel, journald and update settings are checked.
+  stack       a synthetic release (with the API's terrain fixture), the tile backend, PostGIS with the migrations, the
+              feed workers (reading a local stand-in for a warning service) and the API, deployed by
+              tile_backend_host.yml and terra_backend_host.yml, run again with nothing changed, then smoke-tested from
+              outside through the host's firewall and nginx: tiles, the API's health, capabilities, bulletins (the
+              database) and a terrain query (the release mount).
 
 GlitchTip and Umami (terra_backend_host.yml's glitchtip and umami tags) and time_sync (which refuses containers) are
 left out. Nothing reaches a real host; the containers fetch packages and images from the internet as a new VPS would.
 
-  .venv/bin/python -u tests/stack_rehearsal.py [--phases host] [--keep]
+  .venv/bin/python -u tests/stack_rehearsal.py [--phases host,stack] [--keep]
+  .venv/bin/python -u tests/stack_rehearsal.py --reuse --phases stack --keep   # again, on what --keep left
   .venv/bin/python tests/stack_rehearsal.py --clean
 
-Work files are in .rehearsal-stack/ (removed afterwards unless --keep).
+The images come from terra (see --terra and docs/rehearsal.md): terra-api, terra-migrate and terra-feed-workers of one
+commit, at the tag of terra_api_image in group_vars/terra_backend/vars.yml, saved to .images/ when missing there. Work files are in .rehearsal-stack/ (removed afterwards unless --keep).
 """
 import argparse
+import json
 import os
 from pathlib import Path
 import re
@@ -37,7 +45,7 @@ MONITOR = "terra-rehearsal-monitor"
 STUB = "terra-rehearsal-stub"
 ADMIN = "terra-admin"
 NAMES = {"tiles": "tiles.rehearsal.test", "api": "api.rehearsal.test", "web": "web.rehearsal.test"}
-PHASES = ["host"]
+PHASES = ["host", "stack"]
 RELEASE = "synthetic-stack"
 # A database password the terra_backend role accepts (letters, digits, ._~-, 24 or more).
 DB_PASSWORD = "rehearsal-only-password-0123456789"
@@ -98,6 +106,10 @@ def start_target(name, hostname, publish, memory="2g"):
     root_key = (WORK / "keys/root.pub").read_text()
     docker_exec(name, "sh", "-c", f"printf '%s' '{root_key.strip()}' > /root/.ssh/authorized_keys && chmod 600 /root/.ssh/authorized_keys")
     return {port: int(output("docker", "port", name, str(port)).rsplit(":", 1)[1]) for port in publish}
+
+
+def container_ip(name):
+    return output("docker", "inspect", "-f", f"{{{{(index .NetworkSettings.Networks \"{NETWORK}\").IPAddress}}}}", name)
 
 
 def cleanup(keep):
@@ -162,6 +174,18 @@ def inventory(ports, monitor_ports=None, user="root"):
         "cloudflare_real_ip_update_on_run": False,
         "unattended_upgrades_only_on_ac_power": False,
     }, sort_keys=False))
+    write(group_vars / "terra_backend/zz-rehearsal.yml", yaml.safe_dump({
+        "vault_terra_backend_postgres_password": DB_PASSWORD,
+        "vault_terra_backend_feeds_contact": "rehearsal@rehearsal.test",
+        "terra_backend_migrate_image": f"terra-migrate:{terra_tag()}",
+        "terra_backend_feed_workers_image": f"terra-feed-workers:{terra_tag()}",
+        "terra_glitchtip_enabled": False,
+        "terra_umami_enabled": False,
+        "terra_backend_feeds_providers_file": str(WORK / "providers.yaml"),
+        # No Firebase service account in a rehearsal: the Admin SDK starts against the (absent) emulator instead.
+        "terra_api_firebase_auth_emulator_host": "127.0.0.1:9099",
+        "terra_api_allow_auth_emulator": True,
+    }, sort_keys=False))
     return inv / "hosts.yml"
 
 
@@ -194,6 +218,17 @@ def ssh(port, user, *command, key=None, check=True):
                "-o", "ControlMaster=auto", "-o", f"ControlPath={WORK}/ssh-%r@%p", "-o", "ControlPersist=120",
                "-o", f"UserKnownHostsFile={WORK}/known_hosts", "-o", "StrictHostKeyChecking=accept-new",
                "-o", "ConnectTimeout=10", f"{user}@127.0.0.1", *command, check=check, capture=True)
+
+
+def curl(ports, name, path, *extra, scheme="https"):
+    """A request to the stack's nginx from outside the host, through its firewall: -w prints the status last."""
+    port = ports[443 if scheme == "https" else 80]
+    return run("curl", "-sk", "--max-time", "20", "--resolve", f"{name}:{port}:127.0.0.1", *extra,
+               "-w", "\n%{http_code}", f"{scheme}://{name}:{port}{path}", capture=True, check=False).stdout
+
+
+def status(response):
+    return int(response.rsplit("\n", 1)[1])
 
 
 def expect(condition, message):
@@ -263,8 +298,125 @@ def phase_host(ports):
     return inv
 
 
+def terra_tag():
+    """The API's tag in group_vars/terra_backend/vars.yml: the rehearsal runs the migrations and feed workers of the same
+    terra commit with it (the deployment's own migrate and feed-worker tags may lag behind, by design)."""
+    variables = yaml.safe_load((ROOT / "inventory/group_vars/terra_backend/vars.yml").read_text())
+    return variables["terra_api_image"].split(":", 1)[1]
+
+
+def save_images(terra):
+    """docker save archives in .images/ for the rehearsal's images, as the roles load them."""
+    tag = terra_tag()
+    for image in (f"terra-migrate:{tag}", f"terra-feed-workers:{tag}", f"terra-api:{tag}"):
+        archive = ROOT / ".images" / f"{image.replace(':', '-')}.tar.gz"
+        if archive.exists():
+            continue
+        if run("docker", "image", "inspect", image, check=False, capture=True).returncode:
+            raise RuntimeError(f"{image} is not on this machine: build it in {terra} (docs/rehearsal.md, 'Images')")
+        log(f"Saving {image} to {archive.relative_to(ROOT)}")
+        archive.parent.mkdir(exist_ok=True)
+        run("sh", "-c", f"docker save {image} | pigz -c > {archive}.part && mv {archive}.part {archive}")
+
+
+def stub_files(stub_ip):
+    """A stand-in warning service for the feed workers, on the rehearsal network. Without zones: the feed workers take
+    those only from an https base pinned to a commit (gitlab.com's EAWS repository), and nothing here may reach it."""
+    write(WORK / "stub/terms", "Rehearsal stand-in\n")
+    # Approved, so the API would serve its bulletins: it publishes nothing real (every bulletin URL is a 404, as before
+    # a season starts, and the poll succeeds with nothing in force).
+    providers = {"providers": [{
+        "id": "rehearsal", "name": "Rehearsal stand-in for a warning service", "adapter": "caaml-files",
+        "homepage": f"http://{stub_ip}:8000/", "terms": f"http://{stub_ip}:8000/terms", "status": "approved",
+        "languages": ["sk", "en"], "timezone": "Europe/Bratislava", "season": {"from": "11-01", "until": "05-15"},
+        "covers": ["SK"], "interval": "15m",
+        "file_url": f"http://{stub_ip}:8000/bulletins/{{date}}/{{date}}_SK_{{lang}}_CAAMLv6_2022.json",
+        "page_url": f"http://{stub_ip}:8000/bulletin/{{date}}",
+        "attribution": {"en": "Rehearsal", "pl": "Rehearsal", "sk": "Rehearsal"},
+    }]}
+    write(WORK / "providers.yaml", yaml.safe_dump(providers, sort_keys=False))
+    run("docker", "cp", f"{WORK / 'stub'}/.", f"{STUB}:/srv/")
+
+
+# The API's own terrain fixture (terra: apps/api/internal/terrain/testdata): three small analysis COGs and a point whose
+# values were computed independently of the API (terrain_test.go).
+TERRAIN_POINT = {"lat": 49.203165636, "lng": 20.032131228, "elevation": 1896.7946, "slope": 32.5, "aspect": 90}
+
+
+def add_terrain_fixture(release, terra):
+    """Adds the API's terrain fixture to the synthetic release, so the API's terrain query reads a real COG through the
+    read-only release mount."""
+    source = terra / "apps/api/internal/terrain/testdata/release"
+    fixture = json.loads((source / "manifest.json").read_text())
+    for path in fixture["files"]:
+        target = release / path
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy(source / path, target)
+    manifest = json.loads((release / "manifest.json").read_text())
+    manifest["datasets"] = fixture["datasets"]
+    (release / "manifest.json").write_text(json.dumps(manifest, indent=2))
+
+
+def phase_stack(ports, inv, terra, web_dist):
+    log("A synthetic release on the host, as terrain-platform's would be copied there")
+    fixture_cog = f"/opt/mountain_tile_backend/releases/{RELEASE}/analysis/terrain-analysis/fd40bc12b0c2.tif"
+    if docker_exec(STACK, "test", "-f", fixture_cog, check=False).returncode:
+        shutil.rmtree(WORK / "releases", ignore_errors=True)
+        run(VENV / "python", "tests/rehearsal.py", "--fixture-root", WORK / "releases", "--release", RELEASE, capture=True)
+        add_terrain_fixture(WORK / "releases" / RELEASE, terra)
+        ssh(ports[22], ADMIN, "sudo", "mkdir", "-p", "/opt/mountain_tile_backend/releases")
+        run("sh", "-c", f"tar -C {WORK / 'releases'} -c {RELEASE} | docker exec -i {STACK} tar --no-same-owner -C /opt/mountain_tile_backend/releases -x")
+    save_images(terra)
+    stub_files(container_ip(STUB))
+
+    log("tile_backend_host.yml")
+    playbook(inv, "tile_backend_host.yml")
+    log("terra_backend_host.yml (without GlitchTip and Umami)")
+    playbook(inv, "terra_backend_host.yml")
+    log("Both again: nothing changes")
+    for name in ("tile_backend_host.yml", "terra_backend_host.yml"):
+        extra = []
+        # The terra_backend role runs the one-shot migrations on every deploy by design, which is not a change.
+        playbook(inv, name, *extra, expect_unchanged=True)
+
+    smoke_stack(ports)
+
+
+def smoke_stack(ports):
+    log("Smoke tests from outside the host, through its firewall and nginx: tiles and the API")
+    expect(status(curl(ports, NAMES["tiles"], "/healthz")) == 204, "tiles: /healthz through nginx")
+    capabilities = curl(ports, NAMES["tiles"], "/api/capabilities")
+    expect(status(capabilities) == 200 and json.loads(capabilities.rsplit("\n", 1)[0])["release"] == RELEASE,
+           "tiles: the release's capabilities")
+    tilejson = json.loads(curl(ports, NAMES["tiles"], f"/releases/{RELEASE}/tilejson/synthetic.json").rsplit("\n", 1)[0])
+    tile = tilejson["tiles"][0].replace("{z}/{x}/{y}", "0/0/0")
+    expect(status(curl(ports, NAMES["tiles"], tile, "-o", "/dev/null")) == 200, "tiles: a tile")
+    expect(status(curl(ports, NAMES["api"], "/healthz")) == 204, "API: /healthz through its vhost")
+    redirect = curl(ports, NAMES["api"], "/healthz", "-o", "/dev/null", scheme="http")
+    expect(status(redirect) == 301, "API: plain HTTP is redirected")
+    api_capabilities = curl(ports, NAMES["api"], "/api/capabilities", "-D", "-")
+    body = api_capabilities.rsplit("\n", 1)[0].split("\n\n", 1)[1]
+    expect(json.loads(body)["release"] == RELEASE and "telemetry" in json.loads(body),
+           "API: the active release's capabilities, with its telemetry settings")
+    expect("strict-transport-security" in api_capabilities.lower(), "API: HSTS")
+    bulletins = curl(ports, NAMES["api"], "/api/bulletins?lang=en")
+    expect(status(bulletins) == 200, "API: bulletins, read from PostGIS over the database's network")
+    expect(status(curl(ports, NAMES["api"], "/api/bulletins/zones", "-o", "/dev/null")) == 200, "API: the zones' shapes")
+    providers = docker_exec(STACK, "docker", "exec", "terra_backend-postgres-1", "psql", "-U", "terra", "-d", "terra",
+                    "-Atc", "SELECT id || ' ' || coalesce(last_fetched_at::text, 'never') FROM feeds.bulletin_providers").stdout
+    print(providers)
+    expect("rehearsal" in providers, "feed workers: the providers file reached PostGIS (the migrations' schema)")
+    point = curl(ports, NAMES["api"], f"/api/terrain/point?lat={TERRAIN_POINT['lat']}&lng={TERRAIN_POINT['lng']}")
+    values = json.loads(point.rsplit("\n", 1)[0]) if status(point) == 200 else {}
+    expect(all(abs((values.get(k) or -1e9) - TERRAIN_POINT[k]) < 0.01 for k in ("elevation", "slope", "aspect")),
+           f"API: a terrain query reads the release's COGs through the read-only mount ({values})")
+    expect(status(curl(ports, NAMES["api"], "/api/me")) == 401, "API: /api/me needs a signed-in user")
+    expect(status(curl(ports, NAMES["api"], "/")) == 404, "API: nothing outside /api and /healthz")
+
+
 def run_phases(phases, ports, inv, terra, web_dist):
-    """The phases after host (none yet)."""
+    if "stack" in phases:
+        phase_stack(ports, inv, terra, web_dist)
 
 
 def main():
@@ -289,6 +441,8 @@ def main():
             parser.error("--reuse runs on a host that has been through the host phase; leave host out")
     elif phases and phases[0] != "host":
         parser.error("the host phase comes first: the others log in as the administrator it creates")
+    elif "stack" not in phases and set(phases) & {"backup", "cloudflare", "monitor"}:
+        parser.error("the phases after stack need it: they test what it deploys")
     web_dist = (args.web_dist or args.terra / "apps/web/dist").resolve()
     if any(p != "host" for p in phases) and not (web_dist / "index.html").exists():
         parser.error(f"{web_dist} has no web app build: in terra, pnpm --filter @terra/web build")

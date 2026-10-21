@@ -1,0 +1,13 @@
+---
+- name: Validate the settings
+  ansible.builtin.import_tasks: validate.yml
+
+- name: Install the API
+  ansible.builtin.import_tasks: install.yml
+
+- name: Start the API and check it
+  ansible.builtin.import_tasks: deploy.yml
+
+- name: Publish it through the shared nginx
+  ansible.builtin.import_tasks: vhost.yml
+  when: terra_api_manage_vhost | bool

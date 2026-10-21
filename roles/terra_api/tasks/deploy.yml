@@ -1,0 +1,47 @@
+---
+# Compose recreates the container when the image, the Compose file or the environment changed; a new key file is only
+# read at start, so it forces a restart.
+- name: Start the API
+  ansible.builtin.command:
+    argv: >-
+      {{ ['docker', 'compose', '--project-directory', terra_api_project_dir, '--project-name', terra_api_compose_project,
+          'up', '--detach', '--remove-orphans']
+         + (['--force-recreate'] if terra_api_credentials_file is changed else []) }}
+  register: terra_api_up
+  changed_when: terra_api_up.stderr_lines | select('search', '(Created|Recreated|Started)') | list | length > 0
+
+- name: Wait for the API's health check on loopback
+  ansible.builtin.uri:
+    url: "http://127.0.0.1:{{ terra_api_host_port }}/healthz"
+    status_code: 204
+  register: terra_api_health
+  until: terra_api_health.status == 204
+  retries: "{{ terra_api_health_retries }}"
+  delay: "{{ terra_api_health_delay }}"
+  check_mode: false
+  changed_when: false
+  when: not ansible_check_mode
+
+- name: Read the capabilities through the API
+  ansible.builtin.uri:
+    url: "http://127.0.0.1:{{ terra_api_host_port }}/api/capabilities"
+    return_content: true
+  register: terra_api_capabilities
+  check_mode: false
+  changed_when: false
+  when:
+    - terra_api_smoke_capabilities | bool
+    - not ansible_check_mode
+
+- name: Require the active release's capabilities
+  ansible.builtin.assert:
+    that:
+      - terra_api_capabilities.json is mapping
+      - terra_api_capabilities.json.release is defined
+    fail_msg: >-
+      /api/capabilities did not return the release's capabilities. Is a release active under
+      {{ terra_api_release_root }} (the `current` link)? docker logs {{ terra_api_compose_project }}-api-1
+    quiet: true
+  when:
+    - terra_api_smoke_capabilities | bool
+    - not ansible_check_mode

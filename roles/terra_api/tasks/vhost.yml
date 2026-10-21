@@ -1,0 +1,88 @@
+---
+- name: Look for nginx
+  ansible.builtin.stat:
+    path: "{{ terra_api_nginx_sites_available_dir }}"
+  register: terra_api_nginx_dir
+
+- name: Require the shared nginx
+  ansible.builtin.assert:
+    that: terra_api_nginx_dir.stat.isdir | default(false)
+    fail_msg: "{{ terra_api_nginx_sites_available_dir }} is missing: install the shared nginx (reverse_proxy) first."
+    quiet: true
+  when: not ansible_check_mode
+
+- name: Look for the certificate
+  ansible.builtin.stat:
+    path: "{{ terra_api_tls_certificate }}"
+  register: terra_api_certificate
+  when: terra_api_public_scheme == 'https'
+
+- name: Require the certificate
+  ansible.builtin.assert:
+    that: terra_api_certificate.stat.exists
+    fail_msg: >-
+      {{ terra_api_tls_certificate }} does not exist. List {{ terra_api_domain }} in reverse_proxy_certificates (the
+      shared nginx obtains it), or point terra_api_tls_certificate at the certificate.
+    quiet: true
+  when:
+    - terra_api_public_scheme == 'https'
+    - not ansible_check_mode
+
+- name: Write the API's vhost
+  ansible.builtin.template:
+    src: nginx-vhost.conf.j2
+    dest: "{{ terra_api_nginx_sites_available_dir }}/{{ terra_api_nginx_vhost_name }}"
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Reload nginx for the terra API vhost
+
+- name: Enable the API's vhost
+  ansible.builtin.file:
+    src: "{{ terra_api_nginx_sites_available_dir }}/{{ terra_api_nginx_vhost_name }}"
+    dest: "{{ terra_api_nginx_sites_enabled_dir }}/{{ terra_api_nginx_vhost_name }}"
+    state: link
+  notify: Reload nginx for the terra API vhost
+
+- name: Apply the vhost
+  ansible.builtin.meta: flush_handlers
+
+- name: Health check through nginx (the Host header selects the vhost)
+  ansible.builtin.uri:
+    url: "{{ terra_api_public_scheme }}://127.0.0.1/healthz"
+    headers:
+      Host: "{{ terra_api_domain }}"
+    validate_certs: false
+    status_code: 204
+  register: terra_api_proxy_health
+  until: terra_api_proxy_health.status == 204
+  retries: 5
+  delay: 2
+  check_mode: false
+  changed_when: false
+  when: not ansible_check_mode
+
+- name: Read the capabilities through nginx
+  ansible.builtin.uri:
+    url: "{{ terra_api_public_scheme }}://127.0.0.1/api/capabilities"
+    headers:
+      Host: "{{ terra_api_domain }}"
+    validate_certs: false
+    return_content: true
+  register: terra_api_proxy_capabilities
+  check_mode: false
+  changed_when: false
+  when:
+    - terra_api_smoke_capabilities | bool
+    - not ansible_check_mode
+
+- name: The security headers are present
+  ansible.builtin.assert:
+    that:
+      - terra_api_proxy_capabilities.x_content_type_options | default('') == 'nosniff'
+      - terra_api_public_scheme != 'https' or (terra_api_proxy_capabilities.strict_transport_security | default('') | length > 0)
+    fail_msg: The response through nginx lacks X-Content-Type-Options or Strict-Transport-Security.
+    quiet: true
+  when:
+    - terra_api_smoke_capabilities | bool
+    - not ansible_check_mode

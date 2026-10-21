@@ -1,0 +1,67 @@
+---
+- name: Check the platform
+  ansible.builtin.assert:
+    that:
+      - (ansible_facts.distribution == 'Debian' and ansible_facts.distribution_major_version | int >= 13)
+        or (ansible_facts.distribution == 'Ubuntu' and ansible_facts.distribution_version is version('26.04', '>='))
+      # The image is built for amd64 (apps/api/Dockerfile).
+      - ansible_facts.architecture == 'x86_64'
+    fail_msg: >-
+      terra_api supports Debian 13 and Ubuntu 26.04 or newer on x86-64; this is
+      {{ ansible_facts.distribution }} {{ ansible_facts.distribution_version }} on {{ ansible_facts.architecture }}.
+    quiet: true
+
+- name: Check the settings
+  ansible.builtin.assert:
+    that:
+      - terra_api_image | length > 0
+      - terra_api_auth_provider == 'firebase'
+      - terra_api_firebase_project_id is match('^[a-z0-9][a-z0-9-]{4,28}[a-z0-9]$')
+      - terra_api_firebase_credentials | length > 0 or terra_api_firebase_auth_emulator_host | length > 0
+      - terra_api_firebase_auth_emulator_host | length == 0 or terra_api_allow_auth_emulator | bool
+      - terra_api_database_url | length == 0 or terra_api_database_url is match('^postgres(ql)?://')
+      - terra_api_host_port | int > 0 and terra_api_host_port | int < 65536
+      - terra_api_bind_address in ['127.0.0.1', '::1', 'localhost']
+      - terra_api_extra_env is mapping
+      - terra_api_networks is sequence and terra_api_networks is not string
+      - not terra_api_manage_vhost | bool or terra_api_domain is match('^([a-z0-9]([a-z0-9-]*[a-z0-9])?\.)+[a-z]{2,}$')
+      - terra_api_public_scheme in ['https', 'http']
+    fail_msg: >-
+      terra_api needs terra_api_image, terra_api_firebase_project_id (a Firebase project ID), the service account's key
+      in terra_api_firebase_credentials (from the vault), a postgres:// terra_api_database_url or none, a loopback bind
+      address, and a domain name in terra_api_domain for its vhost. The Firebase Auth emulator is for tests only
+      (terra_api_allow_auth_emulator). See docs/terra-api.md.
+    quiet: true
+
+- name: Check that the networks to join exist
+  ansible.builtin.command:
+    argv: [docker, network, inspect, --format, "{{ '{{' }}.Name{{ '}}' }}", "{{ item }}"]
+  loop: "{{ terra_api_networks }}"
+  changed_when: false
+  check_mode: false
+  register: terra_api_network_check
+  failed_when: false
+
+- name: Refuse missing networks
+  ansible.builtin.assert:
+    that: terra_api_network_check.results | selectattr('rc', 'ne', 0) | list | length == 0
+    fail_msg: >-
+      Docker networks missing: {{ terra_api_network_check.results | selectattr('rc', 'ne', 0) | map(attribute='item') | join(', ') }}.
+      Deploy the terra backend first (its database network is <project>_db).
+    quiet: true
+  # A first --check run has not created them yet.
+  when: not ansible_check_mode
+
+- name: Look for the release tree
+  ansible.builtin.stat:
+    path: "{{ terra_api_release_root }}"
+  register: terra_api_release_root_stat
+
+- name: Refuse a missing release tree
+  ansible.builtin.assert:
+    that: terra_api_release_root_stat.stat.isdir | default(false)
+    fail_msg: >-
+      {{ terra_api_release_root }} does not exist. The API reads the active release from the tile backend's release
+      tree on this host: deploy the tile backend here first, or copy a release (docs/terra-api.md).
+    quiet: true
+  when: not ansible_check_mode

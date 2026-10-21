@@ -22,6 +22,8 @@ terra_tiles_domain: "{{ ('tiles.' ~ terra_domain) if terra_domain | length > 0 e
 # The tiles go through Cloudflare once the domain is on it (technical plan, "CDN plan and cost"); the API and the web
 # app never do (user data goes straight to the EU host: "Hosting and data residency").
 terra_tiles_behind_cloudflare: false
+# The Firebase project of the environment (staging and production each have their own); the API verifies its tokens.
+terra_firebase_project_id: ""
 
 # --- Identity (host_base) ------------------------------------------------------------------------------------------
 # Set host_base_hostname (and host_base_domain) per host in the private inventory; "" leaves the name alone.
