@@ -82,14 +82,14 @@ address in the log, direct refused, the API unaffected.
 
 Until `terra_tiles_behind_cloudflare` is on, the shipped list only feeds the firewall rule (unused on a combined host).
 Per-client rate limiting of the tile vhost needs the real addresses first, and the shared role's rate-limit option
-renders a `limit_req off;` that nginx rejects (reported for `antoni/roles`), so it stays off.
+renders a `limit_req off;` that nginx rejects ([shared-role-issues.md](shared-role-issues.md), 4), so it stays off.
 
 ## Dry runs
 
 `--check --diff` works on a host that has been set up once (the rehearsal runs it: every role, nothing to change). On a
 fresh host, `host.yml` installs two packages even in check mode, `python3-apt` and `python3-debian` (the apt modules need
 them to work out their changes, and install them themselves only on a real run), and the dry run must skip two tags,
-`--skip-tags ssh,crowdsec`, because of two first-install bugs in the shared roles (reported for `antoni/roles`):
+`--skip-tags ssh,crowdsec`, because of two first-install bugs in the shared roles ([shared-role-issues.md](shared-role-issues.md), 2 and 3):
 
 - `ssh_hardening` cannot install the keys of an administrator it has not created yet (`ansible.posix.authorized_key`
   needs the user, or a `path`, in check mode);

@@ -17,7 +17,7 @@ since 2026-10-21, `identity.users`, `identity.user_consents`, `library.folders`,
 files in one directory make Compose warn into output the backup script parses, so the backup role reads a copy of the
 project in a directory of its own, `/opt/terra_backend_backup/compose/terra_backend` (named like the deployment's, so
 Compose finds the same containers), which `terra_backend_host.yml` refreshes on every run before the role
-(`terra_backend_backup_project_dir`). Reported for `antoni/roles`; remove it when the roles agree.
+(`terra_backend_backup_project_dir`). [shared-role-issues.md](shared-role-issues.md), 1; remove it when the roles agree.
 
 ## What you need to do
 
