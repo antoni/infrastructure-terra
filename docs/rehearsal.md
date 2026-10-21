@@ -9,7 +9,7 @@ Nothing here is verified by CI for now (terra: `finishing-plan.md`, "Act on now"
 | `make test` | the release validator's and pruner's unit tests | seconds |
 | `make rehearse` | the tile backend's release lifecycle against the role alone (`tests/rehearsal.py`) | about 2 minutes |
 | `make rehearse-host` | the host base on a stand-in VPS (`tests/stack_rehearsal.py --phases host`) | about 25 minutes |
-| `make rehearse-stack` | the stack on stand-in hosts (`tests/stack_rehearsal.py`) | about 45 minutes |
+| `make rehearse-stack` | the whole stack on stand-in hosts (`tests/stack_rehearsal.py`) | about 50 minutes |
 
 ## The stand-in VPS
 
@@ -18,7 +18,7 @@ over), Python, and `logrotate`, which Debian's server images have. The script ru
 mounted and `/var/lib/docker` and `/var/lib/containerd` on volumes, so Docker runs inside it: the stack's containers, its UFW rules and its sshd
 stay inside the container and never touch this machine (which runs services of its own). Ansible reaches it over SSH on
 a loopback port, as it would a VPS. A second container from the same image is the monitor host, and a third serves
-stand-in files (the warning service) to the others. Each is capped like a small VPS (the stack 2 GB
+stand-in files (the warning service, Cloudflare's lists) to the others. Each is capped like a small VPS (the stack 2 GB
 and 2 CPUs, the monitor 1 GB, the file server 256 MB), so a run leaves this machine room for its own services; run one
 rehearsal at a time, and `--clean` after a `--keep`.
 
@@ -59,7 +59,10 @@ What differs from a real host, on purpose:
    build (served; the first build's hashed files still served) and the first again (a rollback).
 3. **backup**: `terra_backend_backup` with an rclone alias to a local directory instead of B2; a backup, the weekly
    check with the restore test, the restore test by hand (docs/backups.md).
-4. **monitor**: `monitor.yml` on the second container; Gatus's five checks of the stack pass; Beszel's hub answers.
+4. **cloudflare**: `terra_tiles_behind_cloudflare` with a stand-in for Cloudflare's lists that contains the rehearsal's
+   network: a request through "Cloudflare" (with `CF-Connecting-IP`) is answered and logged with the client's address,
+   a direct one refused (403), the API unaffected; then back to direct.
+5. **monitor**: `monitor.yml` on the second container; Gatus's five checks of the stack pass; Beszel's hub answers.
 
 ```sh
 .venv/bin/python -u tests/stack_rehearsal.py --phases host,stack --keep          # leave everything for a look

@@ -16,12 +16,14 @@ stack's containers, its firewall and its sshd never touch the machine running th
               hashed files, /api; then a second web build and a rollback.
   backup      terra_backend_backup with a local directory standing in for B2: one backup, the weekly check with the
               restore test, the restore test by hand.
+  cloudflare  the tile vhost behind Cloudflare: a local stand-in serves Cloudflare's lists (with the rehearsal's
+              network in them); a request through "Cloudflare" is answered, a direct one refused, the API not affected.
   monitor     a second container as the monitor host: monitor.yml (Beszel hub, Gatus) probing the stack's names.
 
 GlitchTip and Umami (terra_backend_host.yml's glitchtip and umami tags) and time_sync (which refuses containers) are
 left out. Nothing reaches a real host; the containers fetch packages and images from the internet as a new VPS would.
 
-  .venv/bin/python -u tests/stack_rehearsal.py [--phases host,stack,backup,monitor] [--keep]
+  .venv/bin/python -u tests/stack_rehearsal.py [--phases host,stack,backup,cloudflare,monitor] [--keep]
   .venv/bin/python -u tests/stack_rehearsal.py --reuse --phases backup --keep   # again, on what --keep left
   .venv/bin/python tests/stack_rehearsal.py --clean
 
@@ -50,7 +52,7 @@ MONITOR = "terra-rehearsal-monitor"
 STUB = "terra-rehearsal-stub"
 ADMIN = "terra-admin"
 NAMES = {"tiles": "tiles.rehearsal.test", "api": "api.rehearsal.test", "web": "web.rehearsal.test"}
-PHASES = ["host", "stack", "backup", "monitor"]
+PHASES = ["host", "stack", "backup", "cloudflare", "monitor"]
 RELEASE = "synthetic-stack"
 # A database password the terra_backend role accepts (letters, digits, ._~-, 24 or more).
 DB_PASSWORD = "rehearsal-only-password-0123456789"
@@ -491,6 +493,38 @@ def phase_backup(ports, inv):
     expect(restore.returncode == 0, "the restore test by hand (docs/backups.md)")
 
 
+def phase_cloudflare(ports, inv):
+    log("The tile vhost behind Cloudflare, with a stand-in for Cloudflare's lists that includes the rehearsal network")
+    subnet = output("docker", "network", "inspect", "-f", "{{(index .IPAM.Config 0).Subnet}}", NETWORK)
+    gateway = output("docker", "network", "inspect", "-f", "{{(index .IPAM.Config 0).Gateway}}", NETWORK)
+    stub_ip = container_ip(STUB)
+    write(WORK / "stub-cf/ips-v4", f"{subnet}\n198.51.100.0/24\n")
+    write(WORK / "stub-cf/ips-v6", "2001:db8::/32\n")
+    run("docker", "cp", f"{WORK / 'stub-cf'}/.", f"{STUB}:/srv/cloudflare/")
+    cf_vars = WORK / "cloudflare-vars.yml"
+    write(cf_vars, yaml.safe_dump({
+        "terra_tiles_behind_cloudflare": True,
+        "cloudflare_real_ip_urls": {"ipv4": f"http://{stub_ip}:8000/cloudflare/ips-v4",
+                                    "ipv6": f"http://{stub_ip}:8000/cloudflare/ips-v6"},
+        "cloudflare_real_ip_min_ranges": {"ipv4": 1, "ipv6": 1},
+        "cloudflare_real_ip_update_on_run": True,
+    }))
+    playbook(inv, "tile_backend_host.yml", "--tags", "cloudflare,app", "-e", f"@{cf_vars}")
+    # From the controller the requests arrive from the network's gateway, which the stand-in list makes "Cloudflare".
+    through = curl(ports, NAMES["tiles"], "/healthz", "-H", "CF-Connecting-IP: 203.0.113.9")
+    expect(status(through) == 204, f"tiles: a request through Cloudflare ({gateway}, with CF-Connecting-IP) is answered")
+    expect(status(curl(ports, NAMES["tiles"], "/healthz")) == 403, "tiles: a direct request is refused")
+    # /healthz is not logged; the capabilities are.
+    curl(ports, NAMES["tiles"], "/api/capabilities", "-o", "/dev/null", "-H", "CF-Connecting-IP: 203.0.113.9")
+    logged = docker_exec(STACK, "grep", "-c", "^203.0.113.9 ", "/var/log/nginx/access.log", check=False).stdout.strip()
+    expect(logged not in ("", "0"), "tiles: nginx logs the client's address, not Cloudflare's")
+    expect(status(curl(ports, NAMES["api"], "/healthz", "-H", "CF-Connecting-IP: 203.0.113.9")) == 204,
+           "API: not behind Cloudflare, answered directly")
+    log("Back to the direct tile vhost")
+    playbook(inv, "tile_backend_host.yml", "--tags", "cloudflare,app")
+    expect(status(curl(ports, NAMES["tiles"], "/healthz")) == 204, "tiles: direct again")
+
+
 def phase_monitor(ports, inv_args):
     log("A second container as the monitor host: monitor.yml")
     monitor_ports = start_target(MONITOR, "monitor", [22], memory="1g")
@@ -529,6 +563,8 @@ def run_phases(phases, ports, inv, terra, web_dist):
         phase_stack(ports, inv, terra, web_dist)
     if "backup" in phases:
         phase_backup(ports, inv)
+    if "cloudflare" in phases:
+        phase_cloudflare(ports, inv)
     if "monitor" in phases:
         phase_monitor(ports, inv)
 

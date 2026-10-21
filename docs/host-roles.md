@@ -77,8 +77,8 @@ to the EU host). So:
   `CF-Connecting-IP`; the API and the web app see the connecting address, so a request from a Cloudflare address (a
   Worker) cannot choose the client address they log or limit.
 
-The rule was checked in a stand-in nginx (a request through a trusted range with the header answered, loopback
-answered, a direct one refused); the whole path is for the stack rehearsal.
+The rehearsal checks both halves with a stand-in for Cloudflare's lists: through "Cloudflare" answered with the client's
+address in the log, direct refused, the API unaffected.
 
 Until `terra_tiles_behind_cloudflare` is on, the shipped list only feeds the firewall rule (unused on a combined host).
 Per-client rate limiting of the tile vhost needs the real addresses first, and the shared role's rate-limit option
