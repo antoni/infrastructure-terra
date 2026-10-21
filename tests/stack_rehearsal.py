@@ -365,7 +365,7 @@ def add_terrain_fixture(release, terra):
     (release / "manifest.json").write_text(json.dumps(manifest, indent=2))
 
 
-def phase_stack(ports, inv, terra, web_dist):
+def phase_stack(ports, inv, terra, web_dist, original_web_dist):
     log("A synthetic release on the host, as terrain-platform's would be copied there")
     fixture_cog = f"/opt/mountain_tile_backend/releases/{RELEASE}/analysis/terrain-analysis/fd40bc12b0c2.tif"
     if docker_exec(STACK, "test", "-f", fixture_cog, check=False).returncode:
@@ -390,8 +390,8 @@ def phase_stack(ports, inv, terra, web_dist):
         playbook(inv, name, *extra, expect_unchanged=True)
 
     smoke_stack(ports)
-    smoke_web(ports)
-    web_builds(ports, inv, web_dist)
+    smoke_web(ports, web_dist)
+    web_builds(ports, inv, web_dist, original_web_dist)
 
 
 def smoke_stack(ports):
@@ -436,9 +436,20 @@ def smoke_stack(ports):
     expect(status(curl(ports, NAMES["api"], "/")) == 404, "API: nothing outside /api and /healthz")
 
 
-def smoke_web(ports):
+def response_headers(response):
+    """The header lines of a `curl -D -` response, lower-cased names, the body cut off."""
+    head = response.split("\n\n", 1)[0]
+    return {line.split(":", 1)[0].strip().lower(): line.split(":", 1)[1].strip() for line in head.splitlines()[1:] if ":" in line}
+
+
+def smoke_web(ports, web_dist):
     log("Smoke tests from outside the host: the web app")
     page = curl(ports, NAMES["web"], "/", "-D", "-")
+    built = json.loads((web_dist / "security-headers.json").read_text())
+    for path in ("/", "/pl/map", "/sw.js", "/api/capabilities"):
+        sent = response_headers(curl(ports, NAMES["web"], path, "-D", "-", "-o", "/dev/null"))
+        expect(all(sent.get(name.lower()) == value for name, value in built.items()),
+               f"web: {path} carries exactly the build's security headers (security-headers.json), the CSP included")
     expect(status(page) == 200 and '<div id="root">' in page and "cache-control: no-cache" in page.lower(),
            "web: the page, revalidated on every use")
     expect('<div id="root">' in curl(ports, NAMES["web"], "/pl/map"), "web: the SPA fallback for /{locale}/...")
@@ -455,7 +466,12 @@ def smoke_web(ports):
     expect(status(web_api) == 200 and RELEASE in web_api, "web: /api reaches the API")
 
 
-def web_builds(ports, inv, web_dist):
+def web_builds(ports, inv, web_dist, original_web_dist):
+    log("A build whose policy does not allow the tile origin is refused")
+    refused = run(VENV / "ansible-playbook", "-i", inv, "playbooks/terra_web_host.yml", "--tags", "web",
+                  "-e", f"terra_web_build_dir={original_web_dist}", capture=True, check=False)
+    expect(refused.returncode != 0 and "does not allow the tile origin" in refused.stdout and "TILE_ORIGIN=" in refused.stdout,
+           "web: a build made without TILE_ORIGIN is refused, with the build command")
     log("A second web build, then the first again (a rollback)")
     page = curl(ports, NAMES["web"], "/")
     asset = next(part.split('"')[0] for part in page.split('src="')[1:] if part.startswith("/assets/"))
@@ -465,12 +481,19 @@ def web_builds(ports, inv, web_dist):
     lazy = WORK / "web-second/assets/rehearsal-second-0000.js"
     lazy.write_text("// only in the second build\n")
     (second / "index.html").write_text((second / "index.html").read_text().replace("</head>", "<!-- second --></head>"))
+    second_headers = json.loads((second / "security-headers.json").read_text())
+    second_headers["Content-Security-Policy"] += "; upgrade-insecure-requests"
+    (second / "security-headers.json").write_text(json.dumps(second_headers))
     playbook(inv, "terra_web_host.yml", "--tags", "web", "-e", f"terra_web_build_dir={second}")
     expect("<!-- second -->" in curl(ports, NAMES["web"], "/"), "web: the second build is served")
+    csp = response_headers(curl(ports, NAMES["web"], "/", "-D", "-", "-o", "/dev/null")).get("content-security-policy", "")
+    expect(csp.endswith("upgrade-insecure-requests"), "web: the second build's policy went live with it")
     expect(status(curl(ports, NAMES["web"], asset, "-o", "/dev/null")) == 200,
            "web: the first build's hashed files are still served (open tabs keep working)")
     playbook(inv, "terra_web_host.yml", "--tags", "web", "-e", f"terra_web_build_dir={web_dist}")
     expect("<!-- second -->" not in curl(ports, NAMES["web"], "/"), "web: back to the first build")
+    csp = response_headers(curl(ports, NAMES["web"], "/", "-D", "-", "-o", "/dev/null")).get("content-security-policy", "")
+    expect(not csp.endswith("upgrade-insecure-requests"), "web: and to its policy")
     expect(status(curl(ports, NAMES["web"], "/assets/rehearsal-second-0000.js", "-o", "/dev/null")) == 200,
            "web: the second build's files stay while it is among the kept builds")
 
@@ -570,9 +593,28 @@ def phase_monitor(ports, inv_args):
            "Beszel's hub answers on loopback")
 
 
+def web_build_for_rehearsal(web_dist):
+    """The web app's build as `TILE_ORIGIN=https://tiles.rehearsal.test pnpm --filter @terra/web build` would make it:
+    a copy whose Content-Security-Policy also allows the rehearsal's tile origin (what TILE_ORIGIN adds), so the role's
+    check passes as it would for a build made for the deployment."""
+    copy = WORK / "web-first"
+    shutil.rmtree(copy, ignore_errors=True)
+    shutil.copytree(web_dist, copy)
+    headers_file = copy / "security-headers.json"
+    if headers_file.exists():
+        headers = json.loads(headers_file.read_text())
+        origin = f"https://{NAMES['tiles']}"
+        directives = [d.strip() for d in headers["Content-Security-Policy"].split(";")]
+        headers["Content-Security-Policy"] = "; ".join(
+            f"{d} {origin}" if d.split(" ", 1)[0] in ("img-src", "connect-src") and origin not in d else d for d in directives)
+        headers_file.write_text(json.dumps(headers, indent=2))
+    return copy
+
+
 def run_phases(phases, ports, inv, terra, web_dist):
     if "stack" in phases:
-        phase_stack(ports, inv, terra, web_dist)
+        original_web_dist, web_dist = web_dist, web_build_for_rehearsal(web_dist)
+        phase_stack(ports, inv, terra, web_dist, original_web_dist)
     if "backup" in phases:
         phase_backup(ports, inv)
     if "cloudflare" in phases:

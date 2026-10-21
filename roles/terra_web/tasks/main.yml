@@ -40,6 +40,56 @@
       pnpm --filter @terra/web build (docs/terra-web.md).
     quiet: true
 
+- name: Look for the build's security headers
+  ansible.builtin.stat:
+    path: "{{ terra_web_build_dir }}/security-headers.json"
+  delegate_to: localhost
+  become: false
+  register: terra_web_headers_file
+
+- name: Read the build's security headers
+  ansible.builtin.set_fact:
+    terra_web_security_headers: >-
+      {{ (lookup('ansible.builtin.file', terra_web_build_dir ~ '/security-headers.json') | from_json)
+         if terra_web_headers_file.stat.exists else {} }}
+
+- name: Check the build's security headers
+  ansible.builtin.assert:
+    that:
+      - terra_web_security_headers is mapping
+      - terra_web_security_headers.keys() | reject('match', '^[A-Za-z][A-Za-z0-9-]*$') | list | length == 0
+      - terra_web_security_headers.values() | reject('string') | list | length == 0
+      - terra_web_security_headers.values() | select('search', '["\\\\\n\r]') | list | length == 0
+      # The server's own: caching per path, HSTS.
+      - terra_web_security_headers.keys() | map('lower') | intersect(['cache-control', 'strict-transport-security']) | length == 0
+    fail_msg: >-
+      {{ terra_web_build_dir }}/security-headers.json must map header names to string values without quotes,
+      backslashes or line breaks, and leave Cache-Control and Strict-Transport-Security to the server.
+    quiet: true
+
+- name: Warn about a build without security headers
+  ansible.builtin.debug:
+    msg: >-
+      {{ terra_web_build_dir }} has no security-headers.json (a build before terra bdc8ed3): the vhost sends only
+      nosniff, X-Frame-Options and a referrer policy, no Content-Security-Policy.
+  when: terra_web_security_headers | length == 0
+
+- name: Refuse a build whose policy blocks the tiles
+  ansible.builtin.assert:
+    that:
+      - terra_web_csp is search('(^|;)\\s*connect-src [^;]*' ~ (terra_web_tile_origin | regex_escape) ~ '( |;|$)')
+      - terra_web_csp is search('(^|;)\\s*img-src [^;]*' ~ (terra_web_tile_origin | regex_escape) ~ '( |;|$)')
+    fail_msg: >-
+      The build's Content-Security-Policy does not allow the tile origin {{ terra_web_tile_origin }}, so the map would
+      load no tiles. Build it with that origin: in terra,
+      TILE_ORIGIN={{ terra_web_tile_origin }} pnpm --filter @terra/web build (docs/terra-web.md, "The build").
+    quiet: true
+  vars:
+    terra_web_csp: "{{ terra_web_security_headers['Content-Security-Policy'] | default('') }}"
+  when:
+    - terra_web_tile_origin | length > 0
+    - terra_web_security_headers | length > 0
+
 - name: Name the build by its content
   ansible.builtin.set_fact:
     terra_web_active_build: >-

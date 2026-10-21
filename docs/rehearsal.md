@@ -57,8 +57,11 @@ What differs from a real host, on purpose:
    own health check, a terrain query whose elevation, slope and
    aspect match the fixture's (GDAL reading the COG through the read-only release mount), 401 for `/api/me`, 404 outside
    `/api/`; the web app's page with `no-cache`, the SPA fallback, a hashed file `immutable` and gzipped, MapLibre's
-   `.mjs` as JavaScript, `sw.js` revalidated, a 404 for a missing file, `/api` through the web app. Then a second web
-   build (served; the first build's hashed files still served) and the first again (a rollback).
+   `.mjs` as JavaScript, `sw.js` revalidated, a 404 for a missing file, `/api` through the web app, and on `/`, an app
+   path, `sw.js` and `/api` exactly the build's security headers (its `security-headers.json`; the build is terra's
+   with the rehearsal's tile origin added to its policy, as `TILE_ORIGIN` would). Then the unmodified build refused for
+   its policy without the tile origin, a second web build (served, with its own policy; the first build's hashed files
+   still served) and the first again (a rollback, its policy back).
 3. **backup**: `terra_backend_backup` with an rclone alias to a local directory instead of B2; a backup, the weekly
    check with the restore test, the restore test by hand (docs/backups.md).
 4. **cloudflare**: `terra_tiles_behind_cloudflare` with a stand-in for Cloudflare's lists that contains the rehearsal's

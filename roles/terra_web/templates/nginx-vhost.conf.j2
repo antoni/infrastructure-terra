@@ -2,11 +2,18 @@
 # The terra web app's vhost on the shared nginx (roles/terra_web): the active build's files, the hashed files of every
 # kept build, the SPA fallback and /api forwarded to the API. Not proxied by Cloudflare: /api carries user data
 # straight to the EU host. Everything it needs is in this file.
+{# The build's security headers (its security-headers.json, read at deploy time: build {{ terra_web_active_build }}),
+    or the basic three for a build without them; then the server's own. A location that adds a header inherits none,
+    so every location repeats them. #}
+{% set build_headers = terra_web_security_headers if terra_web_security_headers | length > 0 else
+   {'X-Content-Type-Options': 'nosniff', 'X-Frame-Options': 'SAMEORIGIN', 'Referrer-Policy': 'strict-origin-when-cross-origin'} %}
 {% macro headers(cache_control) %}
+{% if cache_control %}
         add_header Cache-Control "{{ cache_control }}" always;
-        add_header X-Content-Type-Options "nosniff" always;
-        add_header X-Frame-Options "SAMEORIGIN" always;
-        add_header Referrer-Policy "strict-origin-when-cross-origin" always;
+{% endif %}
+{% for name, value in build_headers | dictsort %}
+        add_header {{ name }} "{{ value }}" always;
+{% endfor %}
 {% if terra_web_public_scheme == 'https' %}
         add_header Strict-Transport-Security "max-age={{ terra_web_hsts_max_age }}" always;
 {% endif %}
@@ -117,11 +124,11 @@ server {
 
     location = /healthz {
         access_log off;
-{{ forward() }}        proxy_pass {{ terra_web_api_scheme }}://terra_web_api;
+{{ headers('') }}{{ forward() }}        proxy_pass {{ terra_web_api_scheme }}://terra_web_api;
     }
 
     location ^~ /api/ {
-{{ forward() }}        proxy_pass {{ terra_web_api_scheme }}://terra_web_api;
+{{ headers('') }}{{ forward() }}        proxy_pass {{ terra_web_api_scheme }}://terra_web_api;
     }
 
     # A missing file with an extension is a 404, not the app.

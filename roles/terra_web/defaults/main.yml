@@ -31,6 +31,15 @@ terra_web_api_servers: ["127.0.0.1:8081"]
 terra_web_api_host: ""
 terra_web_api_keepalive: 16
 
+# --- Security headers ----------------------------------------------------------------------------------------------------
+# The build writes the headers every response of the app is sent with (terra: apps/web/vite.config.ts,
+# securityHeaders(): a Content-Security-Policy and the hardening headers) to security-headers.json; the vhost sends
+# exactly those, read from the build at deploy time, so a new build's policy goes live with it. A build without the file
+# gets the three basic headers below instead, with a warning.
+# The tile origin (https://<tiles name>) when tiles come from another host than the app: the build must have been made
+# with TILE_ORIGIN set to it, or its policy blocks the tiles, and the role refuses such a build. "" checks nothing.
+terra_web_tile_origin: ""
+
 # --- Caching ------------------------------------------------------------------------------------------------------------------
 # Hashed files (/assets/, /vendor/maplibre-gl@<version>/) never change under their name.
 terra_web_immutable_cache_seconds: 31536000

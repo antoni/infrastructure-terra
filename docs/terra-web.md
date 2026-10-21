@@ -39,8 +39,16 @@ The vhost (`terra_web_domain`: `<domain>` in production, `staging.<domain>` in s
 | a missing path with an extension | 404, not the app | |
 | every other path (`/`, `/{locale}/map`, old formats the app rewrites itself), `index.html`, the legal pages | the file, or `index.html` | `no-cache` (revalidated with the ETag, a 304 when unchanged) |
 
-Also: HTTP to HTTPS, TLS 1.2 and 1.3, HSTS, `nosniff`, `X-Frame-Options: SAMEORIGIN`, a referrer policy. A Content
-Security Policy belongs to the security stage (2b) and is not set yet.
+Also: HTTP to HTTPS, TLS 1.2 and 1.3, HSTS.
+
+**Security headers come from the build.** Since terra `bdc8ed3` the build writes `security-headers.json` (header name to
+value: a Content-Security-Policy, `X-Content-Type-Options`, `Referrer-Policy`, `Permissions-Policy`,
+`Cross-Origin-Opener-Policy`). The role reads it from the build it deploys and the vhost sends exactly those on every
+response (`add_header ... always`, in every location, `/api` included), next to the server's own HSTS and
+`Cache-Control`; nothing of the policy is kept in the role, so a new build's policy goes live with it (the vhost is
+rewritten and nginx reloaded in the same run). A build without the file gets `nosniff`, `X-Frame-Options: SAMEORIGIN`
+and a referrer policy, with a warning. The role refuses a file with other than plain string values, or one that sets
+`Cache-Control` or `Strict-Transport-Security`.
 
 The checks after a deploy, through nginx: `/`, `/en/map` and `/pl/map` are the build's `index.html` with `no-cache`; a
 hashed file is `immutable` and gzipped; a missing file is a 404; `/api/capabilities` reaches the API.
@@ -56,7 +64,17 @@ VITE_FIREBASE_API_KEY=... VITE_FIREBASE_AUTH_DOMAIN=... VITE_FIREBASE_PROJECT_ID
 ```
 
 The Firebase web config is read at build time (`apps/web/src/auth/firebase/config.ts`); without it the build has no
-sign-in. Each environment needs its own build (its own Firebase project). The web config is not a secret (it is in
+sign-in. So is `TILE_ORIGIN`: the tiles come from their own name (`https://tiles.<domain>`), which the build's
+Content-Security-Policy must allow. The inventory names it (`terra_web_tile_origin`, from the environment's tile name),
+and the role refuses a build whose policy does not allow it in `connect-src` and `img-src`, printing the command:
+
+```sh
+TILE_ORIGIN=https://tiles.<domain> VITE_FIREBASE_API_KEY=... VITE_FIREBASE_AUTH_DOMAIN=... VITE_FIREBASE_PROJECT_ID=... \
+  pnpm --filter @terra/web build
+```
+
+The build is made in terra, not by Ansible (it needs terra's toolchain), so the inventory cannot pass the value to it
+directly; the check makes a mismatch fail the deploy instead of the map. Each environment needs its own build (its own Firebase project). The web config is not a secret (it is in
 every page), but it is per environment, so a build per environment, or the config fetched at run time, is a decision
 for terra.
 
