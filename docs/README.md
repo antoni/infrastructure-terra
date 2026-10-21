@@ -1,9 +1,20 @@
 # infrastructure-terra
 
-Completed work, CI evidence and the next deployment step: [handoff — 2026-10-03](handoff-2026-10-03.md).
+Ansible deployment for Terra (Mountain Map): the tile origin (`terrain-platform` builds the releases; served with nginx
+and `pmtiles serve`), the backend (PostGIS, migrations, feed workers, GlitchTip, Umami, backups), the API, the web app,
+and monitoring from outside, on hosts hardened by the same runs. The latest state and what is left:
+[handoff, 2026-10-21](handoff-2026-10-21.md).
 
-Ansible deployment for Terra's tile origin. `terrain-platform` builds releases;
-this repository deploys and serves them with Nginx and `pmtiles serve`.
+| Document | About |
+| --- | --- |
+| [host-roles.md](host-roles.md) | the host base every host gets: SSH, firewall, Cloudflare, updates, CrowdSec; moving the VPS off root |
+| [inventories.md](inventories.md) | rehearsal, staging and production; the names; what the user must decide before a first run |
+| [terra-api.md](terra-api.md) | the API's role, Firebase, the database, the release mount |
+| [terra-web.md](terra-web.md) | the web app on the host's nginx (the default until web hosting is decided) |
+| [monitoring.md](monitoring.md) | Gatus and Beszel on a monitor host |
+| [backups.md](backups.md) | the database's backups: the B2 steps for the user, the restore test |
+| [rehearsal.md](rehearsal.md) | every local check, and the container rehearsal of the whole stack |
+| [handoff-2026-10-03.md](handoff-2026-10-03.md), [handoff-2026-10-04.md](handoff-2026-10-04.md) | earlier notes |
 
 ## Controller and target
 
@@ -12,7 +23,7 @@ Run `make setup` with Python 3.12 on the controller, then `make deps` for the ro
 - `geerlingguy.docker` (Docker Engine, Compose plugin, `daemon.json`);
 - `yourorg.shared_roles` from the private `antoni/roles` repository, pinned to a commit; `reverse_proxy` there provides nginx and the certificates, and `mountain_tile_backend` (moved there for now) writes its own self-contained vhost on it. `make deps` clones it over SSH, so it needs your key. (The collection's namespace is still the template placeholder `yourorg` in its `galaxy.yml`.)
 
-The target needs only Python 3.9+ and SSH access with sudo; everything else is installed by those roles. The checked-in `inventory/hosts.yml` has an empty `tile_backend` group, so it selects no target. Create your private inventory from the example:
+The target needs only Python 3.9+ and SSH access with sudo; everything else is installed by those roles. The checked-in `inventory/hosts.yml` has empty groups, so it selects no target; `inventory/staging.yml` and `inventory/production.yml` are placeholders for the environments ([inventories.md](inventories.md)). Create your private inventory from the example:
 
 ```sh
 cp inventory/hosts.example.yml inventory/hosts.local.yml
@@ -21,7 +32,7 @@ cp inventory/hosts.example.yml inventory/hosts.local.yml
 .venv/bin/ansible tile_backend -i inventory/hosts.local.yml -m ping
 ```
 
-`hosts.local.yml` is ignored by Git. Keep secrets in Ansible Vault or your SSH agent, rather than a committed inventory (for password-based SSH on a test host, read it from the environment: `ansible_password: "{{ lookup('env', 'VPS_PASSWORD') }}"`). Host-key checking remains enabled. Settings shared by all hosts (the Docker daemon options, the proxy's certificate mode) are in `inventory/group_vars/tile_backend.yml`.
+`hosts.local.yml` is ignored by Git. Keep secrets in Ansible Vault or your SSH agent, rather than a committed inventory (for password-based SSH on a test host, read it from the environment: `ansible_password: "{{ lookup('env', 'VPS_PASSWORD') }}"`). Host-key checking remains enabled. Settings shared by all hosts (hardening, the Docker daemon options, the proxy's certificate mode) are in `inventory/group_vars/all/host.yml`; the tile origin's in `inventory/group_vars/tile_backend.yml`.
 
 A complete host, from a fresh Debian or Ubuntu install:
 
@@ -30,11 +41,11 @@ A complete host, from a fresh Debian or Ubuntu install:
   -e mountain_tile_backend_activate_release=<release id>
 ```
 
-Make a release available on the host first (below). The first run installs Docker and the proxy, obtains the certificate and starts the origin; later runs change nothing unless something changed.
+Make a release available on the host first (below). The first run hardens the host (`playbooks/host.yml`: [host-roles.md](host-roles.md)), installs Docker and the proxy, obtains the certificate and starts the origin; later runs change nothing unless something changed. `playbooks/site.yml` runs every host playbook in order.
 
 ## Checks
 
-`make check test lint rehearse` is what CI would run (CI runs `setup check test` and the rehearsal; it cannot fetch the private roles, so the host playbook's syntax check is skipped there). `make lint` is `yamllint` and `ansible-lint` at the `production` profile and needs `make deps`. To test a real host, `tests/remote_rehearsal.py` and `tests/remote_security.py` (see their docstrings).
+`make check test lint rehearse` is what CI runs (`.github/workflows/ci.yml` fetches the private roles with the `ROLES_REPO_TOKEN` secret, a fine-grained token with read access to `antoni/roles`, then runs `make setup deps check test` and the rehearsal). CI is not relied on for now: every check runs locally, and `make rehearse-host` and `make rehearse-stack` rehearse the host base and the whole stack in containers ([rehearsal.md](rehearsal.md)). `make lint` is `yamllint` and `ansible-lint` at the `production` profile and needs `make deps`. To test a real host, `tests/remote_rehearsal.py` and `tests/remote_security.py` (see their docstrings).
 
 ## Private deployment rehearsal
 
@@ -116,11 +127,13 @@ certificate. Let's Encrypt issuance, a real domain and Cloudflare remain to be c
 
 ## The terra backend
 
-`playbooks/terra_backend_host.yml` puts the Mountain Map backend on a host of the `terra_backend` group: Docker
-(`geerlingguy.docker`), GlitchTip, terra's project in it (heartbeat monitors per feed and the alert rule, set up by
-`playbooks/files/terra-glitchtip.py`), PostGIS with the migrations and the avalanche feed workers (`terra_backend`),
-backups of that database (`terra_backend_backup`), and Umami. Every role comes from the shared roles (antoni/roles, the commit pinned in `requirements.yml`) or Galaxy;
-this repository has no roles of its own.
+`playbooks/terra_backend_host.yml` puts the Mountain Map backend on a host of the `terra_backend` group: the host base
+(`host.yml`: hardening, Docker, the shared nginx, CrowdSec), GlitchTip, terra's project in it (heartbeat monitors per feed
+and the alert rule, set up by `playbooks/files/terra-glitchtip.py`), PostGIS with the migrations and the avalanche feed
+workers (`terra_backend`), backups of that database (`terra_backend_backup`), Umami, and the API ([terra-api.md](terra-api.md)).
+The roles come from the shared roles (antoni/roles, the commit pinned in `requirements.yml`) or Galaxy, except this
+repository's own `roles/terra_api` and `roles/terra_web` (the shared repository is not edited from here; they may move
+there later).
 
 - **Settings** are in `inventory/group_vars/terra_backend/vars.yml`; **secrets** in `vault.yml` next to it, encrypted
   with ansible-vault, as `vault_*` variables that `vars.yml` refers to. The vault password is in
@@ -135,14 +148,21 @@ this repository has no roles of its own.
   ANSIBLE_VAULT_PASSWORD_FILE=~/.config/infrastructure-terra/vault-password \
     .venv/bin/ansible-playbook -i inventory/hosts.local.yml playbooks/terra_backend_host.yml --check --diff   # then without --check
   ```
-  Tags: `docker`, `glitchtip`, `backend`, `backup`, `umami`. GlitchTip and Umami are opened over SSH tunnels
+  Tags: the host base's (`host`, or `base`, `ssh`, `firewall`, `time`, `sysctl`, `logs`, `updates`, `docker`, `proxy`,
+  `crowdsec`), `glitchtip`, `backend`, `backup`, `umami`, `api`. GlitchTip and Umami are opened over SSH tunnels
   (`ssh -L 8000:127.0.0.1:8000 -L 3000:127.0.0.1:3000 <host>`).
-- **Backups** of the database (the avalanche bulletin archive, which the services don't all keep): a `pg_dump` every
-  night into an encrypted Borg repository on the host, mirrored to Backblaze B2, and a weekly check that compares the
-  mirror and restores the latest archive into a throwaway container to compare its row counts (the role's README:
-  retention, the restore by hand). **Off until the bucket exists** (`terra_backend_backup_enabled: false`): create a
-  B2 bucket in an **EU region** with the lifecycle rule from the role's README, an application key limited to it, put
-  the bucket and key in the vault (`vault_terra_backend_backup_b2_*`), and set the flag to true. The Borg passphrase is
+- **Backups** of the database (the avalanche bulletin archive, which the services don't all keep, and the API's users'
+  data): a `pg_dump` every night into an encrypted Borg repository on the host, mirrored to Backblaze B2, and a weekly
+  check that compares the mirror and restores the latest archive into a throwaway container to compare its row counts.
+  **Off until the bucket exists** (`terra_backups_enabled: false`): [backups.md](backups.md) has the steps (an EU
+  bucket, its lifecycle rule, a key, three vault values, the flag) and the restore test's commands. The Borg passphrase is
   already in the vault (`vault_terra_backend_backup_borg_passphrase`); keep a copy in your password manager too, since
   without it the backups can't be read. Failures go to the ntfy alert topic. Status:
   `/var/lib/terra-backend-backup/status/terra-backend` and `…/terra-backend-check` on the host.
+
+## The web app and monitoring
+
+`playbooks/terra_web_host.yml` serves the web app's build from the host's nginx with `/api` forwarded to the API
+([terra-web.md](terra-web.md)); it is the default until the plan decides between that and Cloudflare Pages.
+`playbooks/monitor.yml` puts Gatus and Beszel's hub on a monitor host and Beszel's agent on the others
+([monitoring.md](monitoring.md)).
