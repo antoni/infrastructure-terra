@@ -5,6 +5,7 @@ ignore: |
   .venv/
   .galaxy/
   .rehearsal/
+  .rehearsal-stack/
   .ansible/
   # Encrypted with ansible-vault: not YAML until decrypted.
   inventory/group_vars/*/vault.yml

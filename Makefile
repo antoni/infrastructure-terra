@@ -1,4 +1,4 @@
-.PHONY: setup deps check lint test rehearse
+.PHONY: setup deps check lint test rehearse rehearse-host
 
 # Controller: a virtualenv with Ansible and the test tools.
 setup:
@@ -19,6 +19,7 @@ $(SHARED_ROLES):
 
 check: $(SHARED_ROLES)
 	.venv/bin/ansible-playbook --syntax-check playbooks/mountain_tile_backend.yml
+	.venv/bin/ansible-playbook --syntax-check playbooks/host.yml
 	.venv/bin/ansible-playbook --syntax-check playbooks/tile_backend_host.yml
 	.venv/bin/ansible-playbook --syntax-check playbooks/terra_backend_host.yml
 	git diff --check
@@ -30,5 +31,10 @@ lint:
 test: $(SHARED_ROLES)
 	.venv/bin/python -m unittest discover -s tests -v
 
+# The tile backend's release lifecycle, against the role alone on this machine (a few minutes).
 rehearse: $(SHARED_ROLES)
 	.venv/bin/python -u tests/rehearsal.py
+
+# The host base on a stand-in VPS in a container (docs/rehearsal.md; about 10 minutes).
+rehearse-host: $(SHARED_ROLES)
+	.venv/bin/python -u tests/stack_rehearsal.py --phases host

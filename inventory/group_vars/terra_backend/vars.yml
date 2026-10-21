@@ -3,7 +3,7 @@
 # vault_* variables (ansible-vault); this file only refers to them, so every setting can be read without the password.
 
 # --- Docker --------------------------------------------------------------------------------------------------------
-# geerlingguy.docker installs it; the shared roles leave it alone.
+# geerlingguy.docker installs it (playbooks/host.yml); the shared roles leave it alone.
 glitchtip_manage_docker: false
 umami_manage_docker: false
 

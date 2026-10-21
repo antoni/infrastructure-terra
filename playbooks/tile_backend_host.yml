@@ -1,32 +1,60 @@
 ---
-# A complete tile origin host: Docker, the shared reverse proxy, and the tile backend behind it.
+# A complete tile origin host: the host base (hardening, Docker, the shared nginx, CrowdSec: host.yml), Cloudflare's
+# ranges for the real client address and the firewall, and the tile backend behind the proxy.
 # Generic host setup comes from dedicated roles; mountain_tile_backend only does its own job.
 #
 #   make deps
 #   .venv/bin/ansible-playbook -i inventory/hosts.local.yml playbooks/tile_backend_host.yml \
 #     -e mountain_tile_backend_activate_release=<release id>
 #
-# Tags: docker, proxy, app (run one layer at a time, for example after a release was copied).
-- name: Tile origin host
+# Tags: the host base's (host, or one of base, ssh, firewall, time, sysctl, logs, updates, docker, proxy, crowdsec),
+# cloudflare, app (run one layer at a time, for example app after a release was copied).
+- name: Tile origin host base
+  ansible.builtin.import_playbook: host.yml
+  vars:
+    terra_host_play_hosts: tile_backend
+
+- name: Tile origin
   hosts: tile_backend
   become: true
-  pre_tasks:
-    - name: Refuse the proxy role's placeholder e-mail address when it manages certificates
-      ansible.builtin.assert:
-        that:
-          - reverse_proxy_email is defined
-          - reverse_proxy_email is not match('.*@example\.(com|org|net)$')
-        fail_msg: >-
-          Set reverse_proxy_email to a real address in the private inventory; Let's Encrypt sends
-          expiry warnings there.
-      when:
-        - reverse_proxy_manage_certificates | default(false) | bool
-        - reverse_proxy_certificate_mode | default('letsencrypt_nginx') == 'letsencrypt_nginx'
-      tags: [always]
-  roles:
-    - role: geerlingguy.docker
-      tags: [docker]
-    - role: yourorg.shared_roles.reverse_proxy
-      tags: [proxy]
-    - role: yourorg.shared_roles.mountain_tile_backend
+  handlers:
+    - name: Reload nginx for the tile snippet
+      ansible.builtin.shell:
+        cmd: nginx -t && systemctl reload nginx
+      changed_when: true
+  tasks:
+    # Always installed: it keeps the ranges the firewall's Cloudflare rule reads, and its nginx snippet is only used
+    # once the tile vhost includes it (terra_tiles_behind_cloudflare).
+    - name: Keep Cloudflare's ranges on the host
+      ansible.builtin.include_role:
+        name: yourorg.shared_roles.cloudflare_real_ip
+        apply: {tags: [cloudflare]}
+      tags: [cloudflare]
+
+    - name: Refuse requests to the tile vhost that did not come through Cloudflare
+      ansible.builtin.copy:
+        dest: "{{ terra_tiles_cloudflare_only_snippet }}"
+        owner: root
+        group: root
+        mode: "0644"
+        content: |
+          # Managed by Ansible (infrastructure-terra, playbooks/tile_backend_host.yml). Included in the tile vhost after
+          # {{ cloudflare_real_ip_nginx_snippet }}: a request whose address the real IP module replaced came through
+          # Cloudflare; anything else, except the host itself (the role's smoke checks), is refused, so nobody uses the
+          # origin around the CDN.
+          set $terra_tiles_peer $realip_remote_addr;
+          if ($remote_addr != $realip_remote_addr) {
+              set $terra_tiles_peer cloudflare;
+          }
+          if ($terra_tiles_peer !~ "^(cloudflare|127\.0\.0\.1|::1)$") {
+              return 403;
+          }
+      when: terra_tiles_behind_cloudflare | bool
+      notify: Reload nginx for the tile snippet
+      tags: [cloudflare, app]
+
+    - name: Deploy the tile backend
+      ansible.builtin.include_role:
+        name: yourorg.shared_roles.mountain_tile_backend
+        apply: {tags: [app]}
       tags: [app]

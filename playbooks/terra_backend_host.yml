@@ -1,8 +1,9 @@
 ---
-# The Mountain Map backend on one host: Docker, GlitchTip, terra's project in it (heartbeat monitors and the alert
-# rule, files/terra-glitchtip.py), then PostGIS, the migrations and the avalanche feed workers, which report to
-# GlitchTip over its shared network, their database's backups, and Umami. Every role comes from the shared roles (antoni/roles, pinned in
-# requirements.yml) or from Galaxy; nothing here is a role of its own.
+# The Mountain Map backend on one host: the host base (hardening, Docker, the shared nginx, CrowdSec: host.yml),
+# GlitchTip, terra's project in it (heartbeat monitors and the alert rule, files/terra-glitchtip.py), then PostGIS, the
+# migrations and the avalanche feed workers, which report to GlitchTip over its shared network, their database's
+# backups, and Umami. Every role comes from the shared roles (antoni/roles, pinned in requirements.yml) or from
+# Galaxy; nothing here is a role of its own.
 #
 # Settings: inventory/group_vars/terra_backend/vars.yml; secrets: vault.yml next to it (ansible-vault). The images
 # are archives in .images/ until CI publishes them (docs/README.md, "The terra backend").
@@ -11,17 +12,17 @@
 #   ANSIBLE_VAULT_PASSWORD_FILE=~/.config/infrastructure-terra/vault-password \
 #     .venv/bin/ansible-playbook -i inventory/hosts.local.yml playbooks/terra_backend_host.yml
 #
-# Tags: docker, glitchtip, backend, backup, umami.
-- name: Terra backend host
+# Tags: the host base's (host, or one of base, ssh, firewall, time, sysctl, logs, updates, docker, proxy, crowdsec),
+# glitchtip, backend, backup, umami.
+- name: Terra backend host base
+  ansible.builtin.import_playbook: host.yml
+  vars:
+    terra_host_play_hosts: terra_backend
+
+- name: Terra backend
   hosts: terra_backend
   become: true
   tasks:
-    - name: Install Docker
-      ansible.builtin.include_role:
-        name: geerlingguy.docker
-        apply: {tags: [docker]}
-      tags: [docker]
-
     - name: Deploy GlitchTip
       ansible.builtin.include_role:
         name: yourorg.shared_roles.glitchtip

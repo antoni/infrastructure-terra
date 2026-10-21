@@ -1,114 +1,113 @@
-# Roles a production tile host needs
+# The host base: hardening every terra host
 
-Written 2026-10-04. The rule: generic host setup comes from dedicated roles in `antoni/roles`
-(or a well-known Galaxy role); `mountain_tile_backend` does none of it. This is the list of what a production origin
-needs, what exists, and in which order they would run. Nothing here has been added to the roles repository.
+Rewritten 2026-10-21. The generic host roles listed here on 2026-10-04 as missing now exist in `antoni/roles` and are
+pinned (`requirements.yml`); `playbooks/host.yml` applies them, and every host playbook (`tile_backend_host.yml`,
+`terra_backend_host.yml`, `terra_web_host.yml`, `monitor.yml`) runs it first, so a host is hardened by the same run
+that deploys it. Settings: `inventory/group_vars/all/host.yml`. The rule from before still holds: generic host setup
+comes from dedicated roles, never from an application role.
 
-## Exists today
+## What runs, in order
 
-| Need | Role | Notes |
+| Tag | Role | On this host |
 | --- | --- | --- |
-| Docker Engine, Compose, `daemon.json` | `geerlingguy.docker` 8.0.0 | log rotation and `userland-proxy: false` set in `inventory/group_vars/tile_backend.yml` |
-| nginx, Let's Encrypt certificates, real IP, GeoIP (the tile vhost sets its own TLS settings, security headers, HSTS and rate-limit zones) | `yourorg.shared_roles.reverse_proxy` | log format is CrowdSec- and Fail2ban-friendly |
-| Packages | `common`, `common_utils` | `common` needs `common_packages` (no defaults); `common_utils` is a workstation toolbox: use a short package list on servers |
-| Tailscale | `tailscale` | later; defaults to the `bookworm` repo |
+| `base` | `host_base` | host name (`host_base_hostname`, per host), `/etc/hosts`, UTC, `C.UTF-8`, Debian's deb822 sources, `ca-certificates` and `gnupg` |
+| `ssh` | `ssh_hardening` | named administrators with their keys and sudo; no root login, no passwords, `AllowUsers` = the administrators, post-quantum key exchange first, `LogLevel VERBOSE`; `ssh -L` allowed (the tunnels to GlitchTip, Umami, Beszel, Gatus) |
+| `firewall` | `host_firewall` | UFW: incoming and routed traffic denied; SSH rate-limited (from `terra_admin_networks` when set); 80 and 443 on hosts with a vhost; Docker's published ports kept closed (DOCKER-USER rules) |
+| `time` | `time_sync` | chrony with Europe's pool (use the provider's servers once the host is chosen) |
+| `sysctl` | `sysctl_baseline` | SYN cookies, strict reverse-path filtering, no redirects or source routing, larger accept queues and port range |
+| `logs` | `log_limits` | journald capped (500 MB, 1 GB kept free, a month), nginx's logs rotated daily for 14 days |
+| `updates` | `unattended_upgrades` | security updates daily (Docker's repository too), a reboot at 02:30 UTC when one is needed |
+| `docker` | `geerlingguy.docker` | Docker Engine and Compose; `daemon.json` with bounded logs and no userland proxy |
+| `proxy` | `reverse_proxy` | the shared nginx, on hosts with a vhost; certificates for every name the host serves (`reverse_proxy_certificates` is derived from its groups) |
+| `crowdsec` | `crowdsec` | bans from sshd's journal and nginx's logs, through nftables; never the administrators' networks; tile, terrain, capabilities and hashed-file requests never count towards a ban (a map view looks like a crawler) |
 
-## Needed, in priority order
+`unattended_upgrades` was not in the first list of roles to wire but is the third priority of the original plan
+(security patches); it is on with the role's defaults except the reboot time.
 
-Priority 1 is what I would not put a public host on the internet without.
+Hardening goes first, so everything installed later is behind it; the intrusion ban goes last, because it reads the logs
+of what came before. The tile origin's play then adds `cloudflare_real_ip` (below).
 
-| # | Role (suggested name) | What it does on this host | Why |
-| --- | --- | --- | --- |
-| 1 | `ssh_hardening` | key-only login, no root login, a named admin user with sudo, modern ciphers, `AllowUsers`, optional non-default port | the VPS currently allows root with a password; every internet host is scanned within minutes |
-| 2 | `firewall` (nftables or ufw) | default deny in; allow 22 (from your addresses if you have them), 80, 443; later 80/443 only from Cloudflare's ranges so the origin cannot be reached around the CDN | Docker publishes only on 127.0.0.1 here, but a firewall is the second lock and protects whatever gets installed later |
-| 3 | `unattended_upgrades` | automatic security updates, optional automatic reboot window, `needrestart` set to restart services | the proxy and Docker are exposed software; unpatched hosts are how breaches start |
-| 4 | `time_sync` (chrony) | NTP | certificate validation, log correlation, Let's Encrypt |
-| 5 | `intrusion_ban` (fail2ban **or** CrowdSec, not both) | bans repeat offenders on ssh and nginx using the proxy's logs | `reverse_proxy` already writes both log formats; pick one engine |
-| 6 | `monitoring` (node_exporter, plus a way to alert) | disk space (releases are GBs), memory, container health, certificate expiry, `/healthz` | retention is opt-in, so a full disk is the likeliest outage |
-| 7 | `log_limits` (journald size, logrotate for `/var/log/nginx`) | bounded logs | disk exhaustion; Docker logs are already bounded |
-| 8 | `sysctl_baseline` | `net.ipv4.tcp_syncookies`, `rp_filter`, `ip_local_port_range` sized for the proxy, `somaxconn`, no source routing | cheap hardening; the port range matters under load |
-| 9 | `cloudflare_real_ip` | keeps `reverse_proxy_real_ip_trusted_proxies` current with Cloudflare's published ranges and reloads nginx | without it, per-client limits and logs see only Cloudflare addresses |
-| 10 | `base` (hostname, timezone, locale, apt sources, `/etc/hosts`) | the boring first step | repeatable hosts |
+## Administrators
 
-Later, when they apply: `backups` (restic; this host holds only releases that `terrain-platform` can rebuild, so low value
-today), `auditd`, and `swap` sizing.
+`ssh_hardening_admins` has no default: set it per host or per environment in the inventory (public keys are not
+secrets):
 
-## Order in the playbook
+```yaml
+ssh_hardening_admins:
+  - name: antoni
+    authorized_keys: ["ssh-ed25519 AAAA... antoni@genesis"]
+```
 
-`base` → `ssh_hardening` → `firewall` → `unattended_upgrades` → `time_sync` → `sysctl_baseline` → `geerlingguy.docker` →
-`reverse_proxy` → `cloudflare_real_ip` → `mountain_tile_backend` → `intrusion_ban` → `monitoring`. Hardening goes first so
-that everything installed later is already behind it; ban rules and monitoring go last because they read what the
-earlier roles produced.
+The play refuses to run without one administrator with a key, and the role refuses settings that would lock Ansible
+out. `ansible_user` is then that administrator.
 
-## Things that change when these exist
+### Moving a host that is still reached as root (the rehearsal VPS)
 
-- The throwaway VPS is reached as root with a password. `ssh_hardening` would remove that; give it a key and an admin user
-  first, then update `inventory/hosts.local.yml`.
-- `firewall` plus Cloudflare: allow ports 80/443 only from Cloudflare's published ranges, otherwise the origin can be hit
-  directly and bypass the CDN's caching and protection.
-- `reverse_proxy_real_ip_*` must list Cloudflare before rate limiting is enabled for the tile vhost
-  (`mountain_tile_backend_rate_limit_enabled`).
+The VPS in `hosts.local.yml` is reached as root with a password (`ansible_password` from the environment). Two runs,
+as the role's README describes, with the provider's console at hand:
 
-## Scope of each role
+1. With the administrator in `hosts.local.yml` and still connecting as root, keep root's login for this one run:
 
-**`base`.** The identity of the machine and nothing else: hostname and `/etc/hosts`, timezone, locale, the apt sources
-(components, mirrors, the `non-free-firmware` decision) and the `apt` housekeeping every later role relies on (an
-up-to-date cache, `apt-transport-https`, `ca-certificates`). It does not install tools for people to use (that is `common`
-or `common_utils` with a short list), it does not create users (`ssh_hardening` does), and it makes no security decisions.
-It is the first role because a repeatable host starts with a name, a clock zone and working package sources.
+   ```sh
+   VPS_PASSWORD=... .venv/bin/ansible-playbook -i inventory/hosts.local.yml playbooks/host.yml \
+     -e ssh_hardening_password_authentication=true -e ssh_hardening_permit_root_login=yes \
+     -e '{"ssh_hardening_allow_users_extra": ["root"]}'
+   ```
 
-**`ssh_hardening`.** Everything about how administrators get in. It creates the named admin user(s) with sudo and their
-authorised public keys, turns off root login and password authentication, restricts logins with `AllowUsers`, selects
-modern key-exchange, cipher and MAC algorithms, sets login grace time and retry limits, and can move the port. It validates
-the new `sshd_config` with `sshd -t` and only then reloads, and it must not lock the operator out: the role refuses to
-disable password login unless at least one key is installed for an allowed user. It does not decide which addresses may
-connect (that is the firewall) and does not ban abusers (`intrusion_ban`).
+   (Password logins from Ansible need `sshpass` on the controller.)
+2. Log in as the administrator with the key and check `sudo -n true`.
+3. In `hosts.local.yml`, set `ansible_user` to the administrator and remove `ansible_password`; run the host playbooks
+   again without the overrides: root and password logins are off.
 
-**`firewall`.** The network policy of the host: default deny for inbound traffic, allow established connections and loopback,
-and open exactly the ports the host's role set declares (22, 80 and 443 here), each optionally limited to source ranges,
-with IPv6 treated the same as IPv4. For the tile origin it also holds the Cloudflare rule: ports 80 and 443 only from
-Cloudflare's published ranges once the CDN is in front, so the origin cannot be reached around it. It cooperates with Docker
-(which writes its own iptables/nftables rules) instead of fighting it, and it applies rules atomically so a mistake cannot
-leave the host open or unreachable. It does not configure services and does not ban individual addresses.
+The local rehearsal does the same move with a key for root (`tests/stack_rehearsal.py`, phase `host`).
 
-**`unattended_upgrades`.** Automatic security patching: it enables `unattended-upgrades` for the security origins
-(optionally updates from the Docker repository), sets how often the package lists refresh, whether the host reboots by
-itself and in which window when a kernel or libc update needs it, whether a mail or a notification is sent, and configures
-`needrestart` so services that use updated libraries are restarted automatically. It deliberately does not upgrade
-everything (no major or feature changes), and it does not touch the application releases or container images, which are
-pinned and updated by deployments.
+## The firewall and Cloudflare
 
-**`time_sync`.** One accurate clock: install and configure `chrony` with a set of NTP servers (the provider's, or pool
-servers), make it the only time service on the host (it disables `systemd-timesyncd` to avoid two daemons), and check that
-the clock is synchronised. It matters because certificate validity, Let's Encrypt, log correlation and token expiry all
-break with a wrong clock. Nothing else is in scope: no timezone (that is `base`), no hardware clock tricks.
+The tiles go through Cloudflare once the domain is on it; the API and the web app never do (user data goes straight
+to the EU host). So:
 
-**`intrusion_ban`.** Detects hostile behaviour in the logs and bans the sources. One engine, chosen by a variable
-(`fail2ban` or `crowdsec`, never both), with jails or scenarios for ssh and for the nginx logs that `reverse_proxy` already
-writes in both formats; ban durations, an allow-list of your own addresses, and the firewall integration (bans are applied
-through the host firewall, not a separate mechanism). It does not block countries (that is `reverse_proxy`'s GeoIP rules)
-and does not rate-limit tile requests (also the proxy); it reacts to patterns such as repeated failures and scanners.
+- **A tile origin on its own host** sets `terra_firewall_cloudflare_only: true`: 80 and 443 open to Cloudflare's ranges
+  only, read from the list `cloudflare_real_ip` keeps (`/etc/cloudflare-ips/ranges.txt`, refreshed daily, the last good
+  list kept when a download fails; a path unit applies a change within seconds). Nobody reaches the origin around the
+  CDN.
+- **A host that also serves the API or the web app** (the MVP's single host) must keep 80 and 443 open to everyone;
+  `host.yml` refuses `terra_firewall_cloudflare_only` there. Instead, `terra_tiles_behind_cloudflare: true` makes the
+  tile vhost include Cloudflare's real-IP snippet and refuse every request that did not come through Cloudflare (or
+  from the host itself, for the role's smoke checks): a 403 for anyone going around the CDN. Only the tile vhost trusts
+  `CF-Connecting-IP`; the API and the web app see the connecting address, so a request from a Cloudflare address (a
+  Worker) cannot choose the client address they log or limit.
 
-**`monitoring`.** Makes the host observable: install and configure `node_exporter` (CPU, memory, disk, network, systemd
-unit states) on a private address or behind the firewall, plus the checks that matter for this host, namely free disk space
-on the release volume, container health and restarts, nginx up, and certificate expiry for the served domains. It provides
-alert rules or hands the metrics to whatever you run (Prometheus, Grafana Cloud, a simple script that mails), and says
-which of those it needs. It does not run the monitoring server and does not collect application logs (that is log shipping,
-a separate decision).
+The rule was checked in a stand-in nginx (a request through a trusted range with the header answered, loopback
+answered, a direct one refused); the whole path is for the stack rehearsal.
 
-**`log_limits`.** Keeps logs from filling the disk: journald size and retention (`SystemMaxUse`, `MaxRetentionSec`), a
-logrotate policy for `/var/log/nginx` (including the second log written for Fail2ban) with compression and a retention
-period, and sane limits for any other service that writes under `/var/log`. Docker's own container logs are already bounded
-in `daemon.json`. It does not ship logs anywhere and does not decide what is logged; it only bounds how much stays.
+Until `terra_tiles_behind_cloudflare` is on, the shipped list only feeds the firewall rule (unused on a combined host).
+Per-client rate limiting of the tile vhost needs the real addresses first, and the shared role's rate-limit option
+renders a `limit_req off;` that nginx rejects (reported for `antoni/roles`), so it stays off.
 
-**`sysctl_baseline`.** A short, reviewed set of kernel settings applied through `/etc/sysctl.d`: SYN cookies and reverse-path
-filtering on, no source routing or ICMP redirects, a larger `somaxconn` and a wider `ip_local_port_range` for a proxy under
-load, sensible `vm` and file-descriptor limits. Each setting is a variable with a comment saying why, and the role checks
-the value after applying it. It does not tune individual applications (nginx worker counts, container limits) and does not
-change anything outside `sysctl`.
+## Dry runs
 
-**`cloudflare_real_ip`.** Keeps nginx honest about who the client is once Cloudflare is in front. It fetches Cloudflare's
-published IPv4 and IPv6 ranges, writes them as the trusted proxies for `reverse_proxy` (`set_real_ip_from`) with the right
-header (`CF-Connecting-IP`), and refreshes them on a timer, reloading nginx only when the list changed; the same list can
-feed the firewall rule that limits ports 80 and 443 to Cloudflare. It must fail safe: if the download fails it keeps the last
-good list. It does not terminate TLS, cache anything or configure Cloudflare itself.
+`--check --diff` works on a host that has been set up once (the rehearsal runs it: every role, nothing to change). On a
+fresh host, `host.yml` installs two packages even in check mode, `python3-apt` and `python3-debian` (the apt modules need
+them to work out their changes, and install them themselves only on a real run), and the dry run must skip two tags,
+`--skip-tags ssh,crowdsec`, because of two first-install bugs in the shared roles (reported for `antoni/roles`):
+
+- `ssh_hardening` cannot install the keys of an administrator it has not created yet (`ansible.posix.authorized_key`
+  needs the user, or a `path`, in check mode);
+- `crowdsec` reads the fingerprint of the repository key, which check mode did not download (`gpg` on a missing file).
+
+`geerlingguy.docker` reports its packages and service as failed and ignores it in check mode; `log_limits` expects
+`logrotate`, which Debian's server images have.
+
+## In containers
+
+`time_sync` refuses to run in a container, and `sysctl_baseline` writes its file without applying it there; the local
+rehearsal skips the `time` tag. Everything else runs as on a VPS.
+
+## What is still open
+
+- `terra_admin_networks` is empty: SSH is open to everyone (rate-limited, key-only, CrowdSec watching). List fixed
+  addresses or a VPN's exit if you have them.
+- The provider's NTP servers, once the provider is chosen.
+- HTTP/3 is off (`reverse_proxy_http3_enabled: false`): no vhost listens for QUIC and UDP 443 is closed. Worth measuring
+  for the API and the web app on phones.
+- `auditd`, swap sizing, and Tailscale for the administrators, when they apply.

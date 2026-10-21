@@ -1,0 +1,122 @@
+---
+# Settings every terra host shares (playbooks/host.yml, which each host playbook runs first): its identity, how
+# administrators log in, the firewall, the clock, kernel and log limits, automatic security updates, the intrusion
+# ban, Docker and the shared nginx. What differs per host (its name, the administrators' keys, the addresses allowed
+# to reach SSH) is in the private inventory; what differs per environment in group_vars/staging.yml and
+# production.yml. docs/host-roles.md explains each part.
+
+# --- Environment and public names ---------------------------------------------------------------------------------
+# rehearsal (the throwaway VPS in hosts.local.yml, and the local container rehearsals), staging or production
+# (inventories of their own, later).
+terra_environment: rehearsal
+# The product's domain is not decided yet (finishing-plan.md, "Decisions only you can make"). The names below derive
+# from it; an inventory sets it. "" leaves the API and web vhosts unconfigured, and
+# their roles refuse to run without a name.
+terra_domain: ""
+# One level below the domain, never two: Cloudflare's free certificate covers *.<domain> only, so a proxied name such
+# as tiles.staging.<domain> would get no certificate at the edge. Staging uses staging-api.<domain> and so on.
+terra_api_domain: "{{ ('api.' ~ terra_domain) if terra_domain | length > 0 else '' }}"
+terra_web_domain: "{{ terra_domain }}"
+# The tile origin's name: tile_backend hosts read it as mountain_tile_backend_domain.
+terra_tiles_domain: "{{ ('tiles.' ~ terra_domain) if terra_domain | length > 0 else '' }}"
+# The tiles go through Cloudflare once the domain is on it (technical plan, "CDN plan and cost"); the API and the web
+# app never do (user data goes straight to the EU host: "Hosting and data residency").
+terra_tiles_behind_cloudflare: false
+
+# --- Identity (host_base) ------------------------------------------------------------------------------------------
+# Set host_base_hostname (and host_base_domain) per host in the private inventory; "" leaves the name alone.
+host_base_timezone: Etc/UTC
+host_base_locale: C.UTF-8
+
+# --- Administrators and sshd (ssh_hardening) -----------------------------------------------------------------------
+# ssh_hardening_admins (name and public keys) has no default: set it in the private inventory. The play refuses to
+# run without one administrator with a key, and the role refuses settings that would lock Ansible out. Key-only
+# logins, no root, AllowUsers = the administrators, post-quantum key exchange first: the role's defaults.
+# Tunnels to the services on loopback (GlitchTip, Umami, Beszel, Gatus) need ssh -L, which the default allows.
+ssh_hardening_allow_tcp_forwarding: local
+
+# --- Firewall (host_firewall) --------------------------------------------------------------------------------------
+# Networks allowed to reach SSH and never banned by CrowdSec (your fixed addresses, a VPN's exit); [] = SSH from
+# anywhere (rate-limited) and no allow-list.
+terra_admin_networks: []
+host_firewall_ssh_from: "{{ terra_admin_networks }}"
+host_firewall_ssh_action: limit
+# Docker publishes only on 127.0.0.1 here; with this on, a port published on all addresses by mistake still stays
+# closed (the DOCKER-USER rules).
+host_firewall_docker_integration: true
+# A host serves the web on 80 and 443 when it is in a group with a vhost.
+terra_host_serves_web: "{{ group_names | intersect(['tile_backend', 'terra_backend', 'terra_web']) | length > 0 }}"
+# true on a host whose every public name is proxied by Cloudflare (a tile origin on its own): 80 and 443 then open to
+# Cloudflare's ranges only (the list cloudflare_real_ip keeps), so nobody reaches the origin around the CDN. A host
+# that also serves the API or the web app must stay open to everyone (they are not proxied); there the tile vhost
+# itself refuses requests that did not come through Cloudflare (terra_tiles_behind_cloudflare, tile_backend.yml).
+# host.yml refuses true on such a host.
+terra_firewall_cloudflare_only: false
+host_firewall_cloudflare_ports: "{{ [80, 443] if terra_firewall_cloudflare_only | bool else [] }}"
+terra_firewall_web_rules:
+  - {port: 80, comment: http}
+  - {port: 443, comment: https}
+# More rules for a host (host_firewall's format).
+terra_firewall_allow_extra: []
+host_firewall_allow: >-
+  {{ (terra_firewall_web_rules if (terra_host_serves_web | bool and not terra_firewall_cloudflare_only | bool) else [])
+     + terra_firewall_allow_extra }}
+
+# --- Clock (time_sync) ---------------------------------------------------------------------------------------------
+# chrony: faster to converge and steadier on a VM than timesyncd. Use the provider's servers once the host is chosen.
+time_sync_daemon: chrony
+time_sync_ntp_servers: [0.europe.pool.ntp.org, 1.europe.pool.ntp.org]
+time_sync_fallback_ntp_servers: [2.europe.pool.ntp.org, 3.europe.pool.ntp.org]
+
+# --- Kernel settings (sysctl_baseline) and logs (log_limits): the roles' defaults ------------------------------------
+# rp_filter strict suits a host with one uplink and Docker's bridges; set sysctl_baseline_rp_filter: 2 on a host that
+# routes for Tailscale.
+
+# --- Automatic security updates (unattended_upgrades) --------------------------------------------------------------
+# Security updates daily, Docker's repository included (an update restarts dockerd and with it the containers, which
+# come back by themselves: tested with a reboot, 28 s). A reboot when an update needs one, at night in Europe.
+unattended_upgrades_automatic_reboot_time: "02:30"
+
+# --- Intrusion ban (crowdsec) --------------------------------------------------------------------------------------
+# sshd from the journal and the shared nginx's logs (the role's defaults). Never ban the administrators' networks.
+crowdsec_allowlist: "{{ terra_admin_networks }}"
+# A map view asks for dozens of tiles and terrain samples at once, which the crawler scenarios read as an attack; the
+# same for the capabilities document every start fetches. These paths never count towards a ban.
+crowdsec_ignored_http_paths:
+  - ^/tiles/
+  - ^/releases/
+  - ^/api/terrain/
+  - ^/api/capabilities
+  - ^/assets/
+  - ^/vendor/
+
+# --- Docker (geerlingguy.docker) -----------------------------------------------------------------------------------
+# Written to /etc/docker/daemon.json.
+docker_daemon_options:
+  # "local" is Docker's recommended default for standalone hosts: a compact format, rotated automatically.
+  log-driver: local
+  # Each container keeps up to 20 MB x 5 files = ~100 MB.
+  log-opts:
+    max-size: "20m"
+    max-file: "5"
+  # Publish container ports with iptables NAT instead of one docker-proxy process per port. Everything is published on
+  # 127.0.0.1 only; with the userland proxy every request from the host nginx went through that extra process (and a
+  # new TCP connection to it). Tested on the VPS, including a reboot (handoff-2026-10-04.md).
+  userland-proxy: false
+
+# --- The shared nginx (yourorg.shared_roles.reverse_proxy) ---------------------------------------------------------
+# Installed on every host with a vhost. Each application role writes its own self-contained vhost on it (TLS
+# settings, security headers, rate-limit zones of its own); the proxy installs nginx and obtains the certificates.
+terra_host_reverse_proxy: "{{ terra_host_serves_web | bool }}"
+reverse_proxy_certificate_mode: letsencrypt_nginx
+reverse_proxy_manage_certificates: true
+# Every name this host serves: the tile origin, the API, the web app, by the groups it is in.
+reverse_proxy_certificates: >-
+  {{ (([mountain_tile_backend_domain | default('')] if 'tile_backend' in group_names else [])
+      + ([terra_api_domain] if 'terra_backend' in group_names else [])
+      + ([terra_web_domain] if 'terra_web' in group_names else []))
+     | select | unique | list }}
+# reverse_proxy_email has no safe default: set it in the private inventory (host.yml refuses the role's placeholder).
+# No vhost here listens for QUIC, and the firewall opens no UDP port: HTTP/3 stays off until the API's and the web
+# app's vhosts serve it (worth measuring on phones; Cloudflare already speaks it for the tiles).
+reverse_proxy_http3_enabled: false

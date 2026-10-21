@@ -4,6 +4,7 @@ exclude_paths:
   - .venv/
   - .github/
   - .rehearsal/
+  - .rehearsal-stack/
   - .ansible/
   - tests/
   # Encrypted with ansible-vault.

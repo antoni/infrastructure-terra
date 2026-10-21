@@ -1,0 +1,141 @@
+---
+# The base of every terra host, run first by each host playbook (tile_backend_host.yml, terra_backend_host.yml,
+# terra_web_host.yml, monitor.yml) so a host is hardened by the same run that deploys it: its identity, key-only SSH
+# for named administrators, the firewall, the clock, kernel and log limits, automatic security updates, Docker, the
+# shared nginx (on hosts with a vhost) and CrowdSec. Hardening first, so everything installed later is behind it; the
+# intrusion ban last, because it reads the logs of what came before. Settings: inventory/group_vars/all/host.yml;
+# docs/host-roles.md explains them and how to move a host that is still reached as root with a password.
+#
+# Run on its own for every host of an inventory, or through a host playbook (which sets terra_host_play_hosts):
+#   .venv/bin/ansible-playbook -i inventory/hosts.local.yml playbooks/host.yml --check --diff
+#
+# Tags: base, ssh, firewall, time, sysctl, logs, updates, docker, proxy, crowdsec (and host, for all of them).
+- name: Terra host base
+  hosts: "{{ terra_host_play_hosts | default('all') }}"
+  become: true
+  pre_tasks:
+    - name: Refuse to run without an administrator who can log in with a key
+      ansible.builtin.assert:
+        that:
+          # Administrators without a state are present (the role's default).
+          - ((ssh_hardening_admins | default([]) | rejectattr('state', 'defined') | list)
+             + (ssh_hardening_admins | default([]) | selectattr('state', 'defined') | selectattr('state', 'eq', 'present') | list))
+            | selectattr('authorized_keys', 'defined') | map(attribute='authorized_keys') | flatten | length > 0
+        fail_msg: >-
+          Set ssh_hardening_admins in the private inventory: at least one administrator with a public key
+          (docs/host-roles.md, "Administrators"). Root and password logins are switched off, so without one nobody could
+          log in afterwards.
+        quiet: true
+      tags: [always]
+
+    - name: Refuse the Cloudflare-only firewall on a host that serves names Cloudflare does not proxy
+      ansible.builtin.assert:
+        that:
+          - not terra_firewall_cloudflare_only | bool or (group_names | intersect(['terra_backend', 'terra_web']) | length == 0)
+        fail_msg: >-
+          terra_firewall_cloudflare_only would close 80 and 443 to everyone but Cloudflare, and this host also serves
+          the API or the web app, which go straight to the host. Leave it false here; with
+          terra_tiles_behind_cloudflare the tile vhost refuses requests that did not come through Cloudflare.
+        quiet: true
+      tags: [always]
+
+    - name: Refuse the proxy role's placeholder e-mail address when it manages certificates
+      ansible.builtin.assert:
+        that:
+          - reverse_proxy_email is defined
+          - reverse_proxy_email is not match('.*@example\.(com|org|net)$')
+        fail_msg: >-
+          Set reverse_proxy_email to a real address in the private inventory; Let's Encrypt sends
+          expiry warnings there.
+        quiet: true
+      when:
+        - terra_host_reverse_proxy | bool
+        - reverse_proxy_manage_certificates | default(false) | bool
+        - reverse_proxy_certificate_mode | default('letsencrypt_nginx') == 'letsencrypt_nginx'
+      tags: [always]
+
+    # The apt modules need python3-apt and python3-debian (deb822 sources) to work out what they would change; they
+    # install them themselves on a real run, but not in --check. The one change a dry run makes, so that a first dry
+    # run on a fresh host works.
+    - name: Look for the apt modules' Python libraries
+      ansible.builtin.command:
+        argv: [python3, -c, "import apt, debian.deb822"]
+      register: terra_host_python_apt
+      changed_when: false
+      failed_when: false
+      check_mode: false
+      tags: [always]
+
+    # Not the apt module: it is what cannot work in --check without them.
+    - name: Install python3-apt and python3-debian (needed by --check)  # noqa: command-instead-of-module
+      ansible.builtin.shell:
+        cmd: apt-get update -q && apt-get install -y -q --no-install-recommends python3-apt python3-debian
+      environment:
+        DEBIAN_FRONTEND: noninteractive
+      when: terra_host_python_apt.rc != 0
+      check_mode: false
+      changed_when: true
+      tags: [always]
+
+  tasks:
+    - name: Set the host's identity
+      ansible.builtin.include_role:
+        name: yourorg.shared_roles.host_base
+        apply: {tags: [host, base]}
+      tags: [host, base]
+
+    - name: Harden SSH
+      ansible.builtin.include_role:
+        name: yourorg.shared_roles.ssh_hardening
+        apply: {tags: [host, ssh]}
+      tags: [host, ssh]
+
+    - name: Set up the firewall
+      ansible.builtin.include_role:
+        name: yourorg.shared_roles.host_firewall
+        apply: {tags: [host, firewall]}
+      tags: [host, firewall]
+
+    # Refuses to run in a container (the local rehearsal skips the tag).
+    - name: Synchronise the clock
+      ansible.builtin.include_role:
+        name: yourorg.shared_roles.time_sync
+        apply: {tags: [host, time]}
+      tags: [host, time]
+
+    - name: Apply the kernel settings
+      ansible.builtin.include_role:
+        name: yourorg.shared_roles.sysctl_baseline
+        apply: {tags: [host, sysctl]}
+      tags: [host, sysctl]
+
+    - name: Bound the logs
+      ansible.builtin.include_role:
+        name: yourorg.shared_roles.log_limits
+        apply: {tags: [host, logs]}
+      tags: [host, logs]
+
+    - name: Install security updates automatically
+      ansible.builtin.include_role:
+        name: yourorg.shared_roles.unattended_upgrades
+        apply: {tags: [host, updates]}
+      tags: [host, updates]
+
+    - name: Install Docker
+      ansible.builtin.include_role:
+        name: geerlingguy.docker
+        apply: {tags: [host, docker]}
+      tags: [host, docker]
+
+    - name: Install the shared nginx
+      ansible.builtin.include_role:
+        name: yourorg.shared_roles.reverse_proxy
+        apply: {tags: [host, proxy]}
+      when: terra_host_reverse_proxy | bool
+      tags: [host, proxy]
+
+    - name: Ban abusers (sshd and nginx logs)
+      ansible.builtin.include_role:
+        name: yourorg.shared_roles.crowdsec
+        apply: {tags: [host, crowdsec]}
+      tags: [host, crowdsec]
