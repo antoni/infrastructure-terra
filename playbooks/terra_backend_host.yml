@@ -76,6 +76,38 @@
 
     # The database's daily backup to B2 and the weekly check with a restore test (off until the B2 bucket exists:
     # terra_backend_backup_enabled in group_vars).
+    # terra_backend writes compose.yml, but terra_backend_backup requires a regular file named docker-compose.yml in its
+    # project directory (both at the pinned commit; reported for antoni/roles), and two Compose files in one directory
+    # make Compose warn into the output the backup script parses. So the backup role gets a directory of its own, named
+    # terra_backend like the deployment's (Compose takes the project name from it, and finds the running containers),
+    # with copies of the Compose file under the expected name and of .env, refreshed on every run.
+    # group_vars/terra_backend/vars.yml points terra_backend_backup_project_dir at it. Remove when the roles agree.
+    - name: Create the backup role's view of the Compose project
+      ansible.builtin.file:
+        path: "{{ terra_backend_backup_project_dir }}"
+        state: directory
+        owner: root
+        group: root
+        mode: "0700"
+      when: terra_backend_backup_enabled | bool
+      tags: [backup]
+
+    - name: Give the backup role the Compose project under the name it expects
+      ansible.builtin.copy:
+        src: "{{ terra_backend_project_dir | default('/opt/terra_backend') }}/{{ item.src }}"
+        dest: "{{ terra_backend_backup_project_dir }}/{{ item.dest }}"
+        remote_src: true
+        owner: root
+        group: root
+        mode: "{{ item.mode }}"
+      loop:
+        - {src: compose.yml, dest: docker-compose.yml, mode: "0644"}
+        - {src: .env, dest: .env, mode: "0600"}
+      loop_control:
+        label: "{{ item.dest }}"
+      when: terra_backend_backup_enabled | bool
+      tags: [backup]
+
     - name: Back up the terra backend's database
       ansible.builtin.include_role:
         name: yourorg.shared_roles.terra_backend_backup

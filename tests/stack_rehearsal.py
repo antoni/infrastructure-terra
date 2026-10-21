@@ -14,13 +14,15 @@ stack's containers, its firewall and its sshd never touch the machine running th
               smoke-tested from outside through the host's firewall and nginx: tiles, the API's health, capabilities,
               bulletins (the database) and a terrain query (the release mount), the web app's page, SPA fallback,
               hashed files, /api; then a second web build and a rollback.
+  backup      terra_backend_backup with a local directory standing in for B2: one backup, the weekly check with the
+              restore test, the restore test by hand.
   monitor     a second container as the monitor host: monitor.yml (Beszel hub, Gatus) probing the stack's names.
 
 GlitchTip and Umami (terra_backend_host.yml's glitchtip and umami tags) and time_sync (which refuses containers) are
 left out. Nothing reaches a real host; the containers fetch packages and images from the internet as a new VPS would.
 
-  .venv/bin/python -u tests/stack_rehearsal.py [--phases host,stack,monitor] [--keep]
-  .venv/bin/python -u tests/stack_rehearsal.py --reuse --phases stack --keep   # again, on what --keep left
+  .venv/bin/python -u tests/stack_rehearsal.py [--phases host,stack,backup,monitor] [--keep]
+  .venv/bin/python -u tests/stack_rehearsal.py --reuse --phases backup --keep   # again, on what --keep left
   .venv/bin/python tests/stack_rehearsal.py --clean
 
 The images come from terra (see --terra and docs/rehearsal.md): terra-api, terra-migrate and terra-feed-workers of one
@@ -48,7 +50,7 @@ MONITOR = "terra-rehearsal-monitor"
 STUB = "terra-rehearsal-stub"
 ADMIN = "terra-admin"
 NAMES = {"tiles": "tiles.rehearsal.test", "api": "api.rehearsal.test", "web": "web.rehearsal.test"}
-PHASES = ["host", "stack", "monitor"]
+PHASES = ["host", "stack", "backup", "monitor"]
 RELEASE = "synthetic-stack"
 # A database password the terra_backend role accepts (letters, digits, ._~-, 24 or more).
 DB_PASSWORD = "rehearsal-only-password-0123456789"
@@ -459,6 +461,36 @@ def web_builds(ports, inv, web_dist):
            "web: the second build's files stay while it is among the kept builds")
 
 
+def phase_backup(ports, inv):
+    log("terra_backend_backup with a local directory standing in for B2")
+    backup_vars = WORK / "backup-vars.yml"
+    write(backup_vars, yaml.safe_dump({
+        "terra_backend_backup_enabled": True,
+        "vault_terra_backend_backup_b2_bucket": "rehearsal-bucket",
+        "vault_terra_backend_backup_b2_application_key_id": "rehearsal-key-id",
+        "vault_terra_backend_backup_b2_application_key": "rehearsal-key",
+        "vault_terra_backend_backup_borg_passphrase": "rehearsal-borg-passphrase",
+        "terra_backend_backup_b2_verify_remote": False,
+        "terra_backend_backup_ntfy_topic": "",
+    }))
+    playbook(inv, "terra_backend_host.yml", "--tags", "backup", "-e", f"@{backup_vars}")
+    # The scripts talk to the remote named b2 in rclone.conf; an alias makes it a directory on the host.
+    docker_exec(STACK, "sh", "-c",
+                "mkdir -p /srv/b2-stand-in/rehearsal-bucket && printf '[b2]\\ntype = alias\\nremote = /srv/b2-stand-in\\n' > /etc/terra-backend-backup/rclone.conf")
+    docker_exec(STACK, "systemctl", "start", "terra-backend-backup.service", check=False)
+    state = docker_exec(STACK, "cat", "/var/lib/terra-backend-backup/status/terra-backend").stdout
+    print(state)
+    expect("state=success" in state, "a backup: pg_dump into Borg, mirrored to the stand-in")
+    docker_exec(STACK, "systemctl", "start", "terra-backend-backup-check.service", check=False)
+    check = docker_exec(STACK, "cat", "/var/lib/terra-backend-backup/status/terra-backend-check").stdout
+    print(check)
+    expect("state=success" in check and "restore_test=success" in check,
+           "the weekly check: mirror compared, borg check, the latest archive restored with its row counts")
+    restore = docker_exec(STACK, "/usr/local/sbin/terra-backend-backup-restore-test", check=False)
+    print(restore.stdout[-3000:])
+    expect(restore.returncode == 0, "the restore test by hand (docs/backups.md)")
+
+
 def phase_monitor(ports, inv_args):
     log("A second container as the monitor host: monitor.yml")
     monitor_ports = start_target(MONITOR, "monitor", [22], memory="1g")
@@ -495,6 +527,8 @@ def phase_monitor(ports, inv_args):
 def run_phases(phases, ports, inv, terra, web_dist):
     if "stack" in phases:
         phase_stack(ports, inv, terra, web_dist)
+    if "backup" in phases:
+        phase_backup(ports, inv)
     if "monitor" in phases:
         phase_monitor(ports, inv)
 

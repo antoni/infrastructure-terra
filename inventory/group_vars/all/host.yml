@@ -24,6 +24,8 @@ terra_tiles_domain: "{{ ('tiles.' ~ terra_domain) if terra_domain | length > 0 e
 terra_tiles_behind_cloudflare: false
 # The Firebase project of the environment (staging and production each have their own); the API verifies its tokens.
 terra_firebase_project_id: ""
+# Backups of the terra backend's database (terra_backend_backup; docs/backups.md): off until the B2 bucket exists.
+terra_backups_enabled: false
 
 # --- Identity (host_base) ------------------------------------------------------------------------------------------
 # Set host_base_hostname (and host_base_domain) per host in the private inventory; "" leaves the name alone.

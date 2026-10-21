@@ -26,11 +26,11 @@ terra_backend_image_archives:
     archive: "{{ playbook_dir }}/../.images/{{ terra_backend_feed_workers_image | replace(':', '-') }}.tar.gz"
 
 # --- Backups of the terra backend's database (terra_backend_backup) -----------------------------------------------------
-# The bulletin archive, which can't be fetched again once lost: daily to Backblaze B2, a weekly check that restores the
-# latest archive. Off until the B2 bucket exists: create it in an EU region (the database will hold user data once the
-# API joins it, and a bucket's region is fixed), with the lifecycle rule the role's README gives, and an application key
-# for it; put the key in vault.yml (vault_terra_backend_backup_b2_*), set the bucket below, and turn this on.
-terra_backend_backup_enabled: false
+# The bulletin archive, which can't be fetched again once lost, and the users' data the API stores: daily to Backblaze
+# B2, a weekly check that restores the latest archive. Off until the B2 bucket exists; docs/backups.md has every step
+# (an EU bucket with a lifecycle rule, a key limited to it, three vault variables, then this flag).
+# The switch is per environment: terra_backups_enabled (group_vars/all, staging.yml, production.yml).
+terra_backend_backup_enabled: "{{ terra_backups_enabled | bool }}"
 terra_backend_backup_b2_remote: "b2:{{ vault_terra_backend_backup_b2_bucket }}/servers/{{ inventory_hostname }}/terra_backend"
 terra_backend_backup_b2_application_key_id: "{{ vault_terra_backend_backup_b2_application_key_id }}"
 terra_backend_backup_b2_application_key: "{{ vault_terra_backend_backup_b2_application_key }}"
@@ -38,7 +38,25 @@ terra_backend_backup_b2_application_key: "{{ vault_terra_backend_backup_b2_appli
 terra_backend_backup_borg_passphrase: "{{ vault_terra_backend_backup_borg_passphrase }}"
 # Failures only, to the alert topic.
 terra_backend_backup_ntfy_topic: telomere-central
-# The role's defaults match the terra_backend role's (project dir, database, user, service); the deployment uses them.
+# The role's defaults match the terra_backend role's (database, user, service), except the Compose file's name: it
+# reads the project from a copy of its own, which terra_backend_host.yml keeps (the directory must be named like the
+# deployment's, terra_backend, so Compose finds the same project).
+terra_backend_backup_project_dir: /opt/terra_backend_backup/compose/terra_backend
+# The restore test compares these tables' row counts between the dump and the restored copy: the bulletin archive and,
+# since the API keeps them in the same database, the users and their saved data.
+terra_backend_backup_counted_tables:
+  - feeds.bulletins
+  - feeds.bulletin_versions
+  - feeds.bulletin_problems
+  - feeds.bulletin_dangers
+  - feeds.forecast_zones
+  - identity.users
+  - identity.user_consents
+  - library.folders
+  - library.routes
+  - library.tracks
+  - library.waypoints
+  - billing.entitlements
 
 # --- GlitchTip (glitchtip) and terra's project in it -----------------------------------------------------------------
 # Opened over an SSH tunnel (ssh -L 8000:127.0.0.1:8000 <host>), so its address is localhost; no SMTP account yet,

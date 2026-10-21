@@ -38,6 +38,6 @@ rehearse-host: $(SHARED_ROLES)
 	.venv/bin/python -u tests/stack_rehearsal.py --phases host
 
 # The whole stack on stand-in hosts in containers: host base, tile backend, PostGIS, migrations, feed workers, API, web
-# app, monitoring (docs/rehearsal.md; needs terra's images and web build).
+# app, backups and the restore test, monitoring (docs/rehearsal.md; needs terra's images and web build).
 rehearse-stack: $(SHARED_ROLES)
 	.venv/bin/python -u tests/stack_rehearsal.py

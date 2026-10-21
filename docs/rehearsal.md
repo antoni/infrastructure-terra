@@ -57,12 +57,14 @@ What differs from a real host, on purpose:
    `/api/`; the web app's page with `no-cache`, the SPA fallback, a hashed file `immutable` and gzipped, MapLibre's
    `.mjs` as JavaScript, `sw.js` revalidated, a 404 for a missing file, `/api` through the web app. Then a second web
    build (served; the first build's hashed files still served) and the first again (a rollback).
-3. **monitor**: `monitor.yml` on the second container; Gatus's five checks of the stack pass; Beszel's hub answers.
+3. **backup**: `terra_backend_backup` with an rclone alias to a local directory instead of B2; a backup, the weekly
+   check with the restore test, the restore test by hand (docs/backups.md).
+4. **monitor**: `monitor.yml` on the second container; Gatus's five checks of the stack pass; Beszel's hub answers.
 
 ```sh
 .venv/bin/python -u tests/stack_rehearsal.py --phases host,stack --keep          # leave everything for a look
 docker exec -it terra-rehearsal-stack bash
-.venv/bin/python -u tests/stack_rehearsal.py --reuse --phases stack --keep        # run later phases on it again
+.venv/bin/python -u tests/stack_rehearsal.py --reuse --phases backup --keep       # run later phases on it again
 .venv/bin/python tests/stack_rehearsal.py --clean                                 # then remove it
 ```
 
