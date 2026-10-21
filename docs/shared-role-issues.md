@@ -1,7 +1,10 @@
 # Issues for antoni/roles
 
-Found while wiring and rehearsing the shared roles here (2026-10-21), against the pinned commit `7fe9434`. This
-repository does not edit `antoni/roles`; each issue says what the deployment does about it meanwhile. File them there
+Found while wiring and rehearsing the shared roles here (2026-10-21), against `7fe9434`, and checked again against
+`d8dd31d`, the latest commit on GitHub's `main` that evening and the pin since: all five are still there, in files that
+did not change (the line numbers hold for both). `antoni/roles` has no releases or tags, so pins are full commit hashes
+from GitHub's `main`. This repository does not edit `antoni/roles`; each issue says what the deployment does about it
+meanwhile. File them there
 (or hand this list to whoever works on that repository), and remove the workaround here when a fix is pinned.
 
 ## 1. terra_backend_backup expects `docker-compose.yml`; terra_backend writes `compose.yml`

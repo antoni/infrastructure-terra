@@ -9,7 +9,7 @@ Nothing here is verified by CI for now (terra: `finishing-plan.md`, "Act on now"
 | `make test` | the release validator's and pruner's unit tests | seconds |
 | `make rehearse` | the tile backend's release lifecycle against the role alone (`tests/rehearsal.py`) | about 2 minutes |
 | `make rehearse-host` | the host base on a stand-in VPS (`tests/stack_rehearsal.py --phases host`) | about 25 minutes |
-| `make rehearse-stack` | the whole stack on stand-in hosts (`tests/stack_rehearsal.py`) | about 50 minutes |
+| `make rehearse-stack` | the whole stack on stand-in hosts (`tests/stack_rehearsal.py`) | about 60 minutes |
 
 ## The stand-in VPS
 
@@ -92,4 +92,5 @@ done
 # the web app: in terra, pnpm --filter @terra/web build (apps/web/dist), or pass --web-dist
 ```
 
-then set that tag in `terra_api_image`. Last run: terra `b1feec0` (2026-10-21), every phase passing.
+then set that tag in `terra_api_image`. Last run: terra `b54b975`'s images, its web build of 2026-10-21 19:58 (with the headers file `bdc8ed3` committed), the shared roles at
+`d8dd31d` (2026-10-21), every phase passing in 62 minutes.
