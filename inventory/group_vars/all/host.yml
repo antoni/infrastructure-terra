@@ -17,7 +17,7 @@ terra_domain: ""
 # as tiles.staging.<domain> would get no certificate at the edge. Staging uses staging-api.<domain> and so on.
 terra_api_domain: "{{ ('api.' ~ terra_domain) if terra_domain | length > 0 else '' }}"
 terra_web_domain: "{{ terra_domain }}"
-# The tile origin's name: tile_backend hosts read it as mountain_tile_backend_domain.
+# The tile origin's name: tile_backend hosts read it as mountain_tile_backend_domain, the monitor host to probe it.
 terra_tiles_domain: "{{ ('tiles.' ~ terra_domain) if terra_domain | length > 0 else '' }}"
 # The tiles go through Cloudflare once the domain is on it (technical plan, "CDN plan and cost"); the API and the web
 # app never do (user data goes straight to the EU host: "Hosting and data residency").
@@ -55,13 +55,18 @@ terra_host_serves_web: "{{ group_names | intersect(['tile_backend', 'terra_backe
 # host.yml refuses true on such a host.
 terra_firewall_cloudflare_only: false
 host_firewall_cloudflare_ports: "{{ [80, 443] if terra_firewall_cloudflare_only | bool else [] }}"
+# The monitor host's addresses: the Beszel hub connects to the agent's port from there (monitor.yml).
+terra_monitor_networks: []
 terra_firewall_web_rules:
   - {port: 80, comment: http}
   - {port: 443, comment: https}
+terra_firewall_monitoring_rules:
+  - {port: 45876, from: "{{ terra_monitor_networks }}", comment: beszel agent}
 # More rules for a host (host_firewall's format).
 terra_firewall_allow_extra: []
 host_firewall_allow: >-
   {{ (terra_firewall_web_rules if (terra_host_serves_web | bool and not terra_firewall_cloudflare_only | bool) else [])
+     + (terra_firewall_monitoring_rules if terra_monitor_networks | length > 0 else [])
      + terra_firewall_allow_extra }}
 
 # --- Clock (time_sync) ---------------------------------------------------------------------------------------------

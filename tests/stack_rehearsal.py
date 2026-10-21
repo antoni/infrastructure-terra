@@ -14,11 +14,12 @@ stack's containers, its firewall and its sshd never touch the machine running th
               smoke-tested from outside through the host's firewall and nginx: tiles, the API's health, capabilities,
               bulletins (the database) and a terrain query (the release mount), the web app's page, SPA fallback,
               hashed files, /api; then a second web build and a rollback.
+  monitor     a second container as the monitor host: monitor.yml (Beszel hub, Gatus) probing the stack's names.
 
 GlitchTip and Umami (terra_backend_host.yml's glitchtip and umami tags) and time_sync (which refuses containers) are
 left out. Nothing reaches a real host; the containers fetch packages and images from the internet as a new VPS would.
 
-  .venv/bin/python -u tests/stack_rehearsal.py [--phases host,stack] [--keep]
+  .venv/bin/python -u tests/stack_rehearsal.py [--phases host,stack,monitor] [--keep]
   .venv/bin/python -u tests/stack_rehearsal.py --reuse --phases stack --keep   # again, on what --keep left
   .venv/bin/python tests/stack_rehearsal.py --clean
 
@@ -47,7 +48,7 @@ MONITOR = "terra-rehearsal-monitor"
 STUB = "terra-rehearsal-stub"
 ADMIN = "terra-admin"
 NAMES = {"tiles": "tiles.rehearsal.test", "api": "api.rehearsal.test", "web": "web.rehearsal.test"}
-PHASES = ["host", "stack"]
+PHASES = ["host", "stack", "monitor"]
 RELEASE = "synthetic-stack"
 # A database password the terra_backend role accepts (letters, digits, ._~-, 24 or more).
 DB_PASSWORD = "rehearsal-only-password-0123456789"
@@ -458,9 +459,44 @@ def web_builds(ports, inv, web_dist):
            "web: the second build's files stay while it is among the kept builds")
 
 
+def phase_monitor(ports, inv_args):
+    log("A second container as the monitor host: monitor.yml")
+    monitor_ports = start_target(MONITOR, "monitor", [22], memory="1g")
+    stack_ip = container_ip(STACK)
+    inv = inventory(ports, monitor_ports, user="root")
+    monitor_vars = WORK / "monitor-vars.yml"
+    write(monitor_vars, yaml.safe_dump({
+        # The stack's names resolve to the stack container, and its certificate is self-signed.
+        "gatus_extra_hosts": {name: stack_ip for name in NAMES.values()},
+        "terra_monitor_tls_insecure": True,
+        "beszel_admin_email": "rehearsal@rehearsal.test",
+        "beszel_admin_password": "rehearsal-beszel-password",
+        "terra_monitor_ntfy_url": "",
+        "ssh_hardening_permit_root_login": "prohibit-password",
+        "ssh_hardening_allow_users_extra": ["root"],
+    }))
+    playbook(inv, "monitor.yml", "--limit", "monitor", "-e", f"@{monitor_vars}")
+    deadline = time.time() + 180
+    while True:
+        statuses = docker_exec(MONITOR, "curl", "-s", "http://127.0.0.1:8085/api/v1/endpoints/statuses", check=False).stdout
+        try:
+            results = {e["name"]: e["results"][-1]["success"] for e in json.loads(statuses) if e.get("results")}
+        except (ValueError, KeyError, IndexError):
+            results = {}
+        if len(results) >= 3 or time.time() > deadline:
+            break
+        time.sleep(5)
+    print(json.dumps(results, indent=2))
+    expect(len(results) >= 3 and all(results.values()), "Gatus: the API, the tiles and the web app answer")
+    expect(docker_exec(MONITOR, "curl", "-s", "-o", "/dev/null", "-w", "%{http_code}", "http://127.0.0.1:8090/api/health").stdout == "200",
+           "Beszel's hub answers on loopback")
+
+
 def run_phases(phases, ports, inv, terra, web_dist):
     if "stack" in phases:
         phase_stack(ports, inv, terra, web_dist)
+    if "monitor" in phases:
+        phase_monitor(ports, inv)
 
 
 def main():

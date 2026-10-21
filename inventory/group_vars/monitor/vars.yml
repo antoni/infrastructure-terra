@@ -1,0 +1,72 @@
+---
+# The monitor host (playbooks/monitor.yml; docs/monitoring.md): Beszel's hub and Gatus, on a host of their own so an
+# outage of the terra hosts is seen from outside. Both dashboards listen on loopback and are opened over SSH tunnels
+# (ssh -L 8090:127.0.0.1:8090 -L 8085:127.0.0.1:8085 <monitor>). Secrets go in vault.yml next to this file, which
+# does not exist yet: create it with
+#   ansible-vault create inventory/group_vars/monitor/vault.yml
+# and the variables named below (vault_beszel_admin_password, vault_terra_monitor_ntfy_topic, vault_terra_monitor_ntfy_token).
+
+# No vhost here: no nginx, and CrowdSec reads only sshd's journal.
+crowdsec_acquis:
+  - source: journalctl
+    journalctl_filter: ["_SYSTEMD_UNIT=ssh.service"]
+    labels: {type: syslog}
+
+# --- Beszel's hub (beszel) ---------------------------------------------------------------------------------------------
+# The agents on the terra hosts (system_monitoring_agent, the last play of monitor.yml) report disk (the release volume),
+# memory, CPU and containers; alerts are set in the hub's interface (docs/monitoring.md, "Beszel").
+beszel_app_url: http://localhost:8090
+beszel_timezone: Etc/UTC
+beszel_admin_email: "{{ terra_monitor_admin_email | default('') }}"
+beszel_admin_password: "{{ vault_beszel_admin_password | default('') }}"
+
+# --- Gatus ----------------------------------------------------------------------------------------------------------------
+gatus_timezone: Etc/UTC
+gatus_ui_title: Mountain Map monitoring
+gatus_ui_description: "terra ({{ terra_environment }}): API, tiles and web app, from outside"
+gatus_ui_dashboard_heading: Mountain Map
+gatus_ui_dashboard_subheading: "{{ terra_environment }}"
+
+# The checks: each public name of the environment, from outside, with TLS verified and its certificate's remaining
+# validity (a failed renewal shows two weeks ahead). The tiles are checked through Cloudflare once it is in front.
+terra_monitor_interval: 1m
+terra_monitor_certificate_min_hours: 336
+# Only for a rehearsal with self-signed certificates.
+terra_monitor_tls_insecure: false
+terra_monitor_tls_conditions: >-
+  {{ ['[CERTIFICATE_EXPIRATION] > ' ~ terra_monitor_certificate_min_hours ~ 'h']
+     if (terra_monitor_certificate_min_hours | int > 0 and not terra_monitor_tls_insecure | bool) else [] }}
+terra_monitor_alerts: "{{ [{'type': 'ntfy'}] if terra_monitor_ntfy_topic | length > 0 else [] }}"
+terra_monitor_endpoints:
+  - name: API health
+    url: "https://{{ terra_api_domain }}/healthz"
+    conditions: ["[STATUS] == 204", "[RESPONSE_TIME] < 1000"]
+  - name: API capabilities
+    url: "https://{{ terra_api_domain }}/api/capabilities"
+    conditions: ["[STATUS] == 200", "[BODY].release == pat(*)"]
+  - name: Tile origin health
+    url: "https://{{ terra_tiles_domain }}/healthz"
+    conditions: ["[STATUS] == 204", "[RESPONSE_TIME] < 1000"]
+  - name: Web app
+    url: "https://{{ terra_web_domain }}/"
+    conditions: ["[STATUS] == 200", "[BODY] == pat(*<div id=\"root\">*)"]
+  - name: Web app's API
+    url: "https://{{ terra_web_domain }}/api/capabilities"
+    conditions: ["[STATUS] == 200"]
+gatus_endpoints: >-
+  {% set endpoints = [] %}{% for endpoint in terra_monitor_endpoints %}{% set _ = endpoints.append(endpoint | combine({
+  'group': 'terra ' ~ terra_environment, 'interval': terra_monitor_interval,
+  'client': {'insecure': terra_monitor_tls_insecure | bool}, 'alerts': terra_monitor_alerts,
+  'conditions': endpoint.conditions + terra_monitor_tls_conditions})) %}{% endfor %}{{ endpoints }}
+
+# Alerts to an ntfy topic with an access token (not the public ntfy.sh/telomere-central: finishing-plan.md, "Act on
+# now", 4). Empty topic: no alerts, the dashboard only.
+terra_monitor_ntfy_url: https://ntfy.sh
+terra_monitor_ntfy_topic: "{{ vault_terra_monitor_ntfy_topic | default('') }}"
+terra_monitor_ntfy_token: "{{ vault_terra_monitor_ntfy_token | default('') }}"
+gatus_alerting: >-
+  {{ {'ntfy': {'url': terra_monitor_ntfy_url, 'topic': terra_monitor_ntfy_topic, 'priority': 4}
+       | combine({'token': terra_monitor_ntfy_token} if terra_monitor_ntfy_token | length > 0 else {})
+       | combine({'default-alert': {'enabled': true, 'failure-threshold': 3, 'success-threshold': 2,
+                                    'send-on-resolved': true}})}
+     if terra_monitor_ntfy_topic | length > 0 else {} }}

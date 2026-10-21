@@ -1,0 +1,19 @@
+---
+# Every terra host of an inventory, in order: the tile origin, the backend with the API, the web app, then the monitor
+# host and the agents. Each part runs the host base first (host.yml), so a host in several groups goes through it more
+# than once; the repeats change nothing.
+#
+#   .venv/bin/ansible-playbook -i inventory/staging.yml playbooks/site.yml --check --diff
+#
+# The backend's part needs the vault password (ANSIBLE_VAULT_PASSWORD_FILE): docs/README.md, "The terra backend".
+- name: Tile origin
+  ansible.builtin.import_playbook: tile_backend_host.yml
+
+- name: Backend and API
+  ansible.builtin.import_playbook: terra_backend_host.yml
+
+- name: Web app
+  ansible.builtin.import_playbook: terra_web_host.yml
+
+- name: Monitoring
+  ansible.builtin.import_playbook: monitor.yml

@@ -12,13 +12,13 @@ comes from dedicated roles, never from an application role.
 | --- | --- | --- |
 | `base` | `host_base` | host name (`host_base_hostname`, per host), `/etc/hosts`, UTC, `C.UTF-8`, Debian's deb822 sources, `ca-certificates` and `gnupg` |
 | `ssh` | `ssh_hardening` | named administrators with their keys and sudo; no root login, no passwords, `AllowUsers` = the administrators, post-quantum key exchange first, `LogLevel VERBOSE`; `ssh -L` allowed (the tunnels to GlitchTip, Umami, Beszel, Gatus) |
-| `firewall` | `host_firewall` | UFW: incoming and routed traffic denied; SSH rate-limited (from `terra_admin_networks` when set); 80 and 443 on hosts with a vhost; Docker's published ports kept closed (DOCKER-USER rules) |
+| `firewall` | `host_firewall` | UFW: incoming and routed traffic denied; SSH rate-limited (from `terra_admin_networks` when set); 80 and 443 on hosts with a vhost; the agent port 45876 from the monitor host only; Docker's published ports kept closed (DOCKER-USER rules) |
 | `time` | `time_sync` | chrony with Europe's pool (use the provider's servers once the host is chosen) |
 | `sysctl` | `sysctl_baseline` | SYN cookies, strict reverse-path filtering, no redirects or source routing, larger accept queues and port range |
 | `logs` | `log_limits` | journald capped (500 MB, 1 GB kept free, a month), nginx's logs rotated daily for 14 days |
 | `updates` | `unattended_upgrades` | security updates daily (Docker's repository too), a reboot at 02:30 UTC when one is needed |
 | `docker` | `geerlingguy.docker` | Docker Engine and Compose; `daemon.json` with bounded logs and no userland proxy |
-| `proxy` | `reverse_proxy` | the shared nginx, on hosts with a vhost; certificates for every name the host serves (`reverse_proxy_certificates` is derived from its groups) |
+| `proxy` | `reverse_proxy` | the shared nginx, on hosts with a vhost (not the monitor host); certificates for every name the host serves (`reverse_proxy_certificates` is derived from its groups) |
 | `crowdsec` | `crowdsec` | bans from sshd's journal and nginx's logs, through nftables; never the administrators' networks; tile, terrain, capabilities and hashed-file requests never count towards a ban (a map view looks like a crawler) |
 
 `unattended_upgrades` was not in the first list of roles to wire but is the third priority of the original plan

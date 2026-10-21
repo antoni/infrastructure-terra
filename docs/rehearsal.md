@@ -4,7 +4,7 @@ Nothing here is verified by CI for now (terra: `finishing-plan.md`, "Act on now"
 
 | Command | What | Time |
 | --- | --- | --- |
-| `make check` | syntax of every playbook, whitespace | seconds |
+| `make check` | syntax of every playbook (`site.yml` imports them all), whitespace | seconds |
 | `make lint` | yamllint, ansible-lint at the production profile | under a minute |
 | `make test` | the release validator's and pruner's unit tests | seconds |
 | `make rehearse` | the tile backend's release lifecycle against the role alone (`tests/rehearsal.py`) | about 2 minutes |
@@ -17,9 +17,9 @@ Nothing here is verified by CI for now (terra: `finishing-plan.md`, "Act on now"
 over), Python, and `logrotate`, which Debian's server images have. The script runs it privileged, with the cgroup tree
 mounted and `/var/lib/docker` and `/var/lib/containerd` on volumes, so Docker runs inside it: the stack's containers, its UFW rules and its sshd
 stay inside the container and never touch this machine (which runs services of its own). Ansible reaches it over SSH on
-a loopback port, as it would a VPS. A second container from the same image serves
-stand-in files (the warning service) to it. Each is capped like a small VPS (the stack 2 GB
-and 2 CPUs, the file server 256 MB), so a run leaves this machine room for its own services; run one
+a loopback port, as it would a VPS. A second container from the same image is the monitor host, and a third serves
+stand-in files (the warning service) to the others. Each is capped like a small VPS (the stack 2 GB
+and 2 CPUs, the monitor 1 GB, the file server 256 MB), so a run leaves this machine room for its own services; run one
 rehearsal at a time, and `--clean` after a `--keep`.
 
 What differs from a real host, on purpose:
@@ -35,7 +35,7 @@ What differs from a real host, on purpose:
   https base pinned to a commit (gitlab.com's EAWS repository), which a rehearsal does not reach.
 - The release is the synthetic one `tests/rehearsal.py` makes, with the API's own terrain fixture added (terra:
   `apps/api/internal/terrain/testdata`, three small analysis COGs), so a terrain query reads a real COG.
-- The containers fetch packages (Debian, Docker, CrowdSec) and images (PostGIS, nginx, go-pmtiles) from
+- The containers fetch packages (Debian, Docker, CrowdSec) and images (PostGIS, nginx, go-pmtiles, Beszel, Gatus) from
   the internet, as a new VPS would.
 
 ## Phases of `tests/stack_rehearsal.py`
@@ -57,6 +57,7 @@ What differs from a real host, on purpose:
    `/api/`; the web app's page with `no-cache`, the SPA fallback, a hashed file `immutable` and gzipped, MapLibre's
    `.mjs` as JavaScript, `sw.js` revalidated, a 404 for a missing file, `/api` through the web app. Then a second web
    build (served; the first build's hashed files still served) and the first again (a rollback).
+3. **monitor**: `monitor.yml` on the second container; Gatus's five checks of the stack pass; Beszel's hub answers.
 
 ```sh
 .venv/bin/python -u tests/stack_rehearsal.py --phases host,stack --keep          # leave everything for a look

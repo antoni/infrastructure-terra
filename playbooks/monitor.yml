@@ -1,0 +1,56 @@
+---
+# Monitoring from outside the terra hosts (docs/monitoring.md): a host of its own in the monitor group gets the host
+# base (hardening, Docker; no nginx), Beszel's hub and Gatus. Gatus probes every public name of the environment (the
+# API's health and capabilities, the tile origin's health, the web app and its /api), with the certificates' remaining
+# validity; Beszel's agent on each terra host reports disk, memory, CPU and containers to the hub. Both dashboards
+# listen on loopback: ssh -L 8090:127.0.0.1:8090 -L 8085:127.0.0.1:8085 <monitor host>.
+#
+#   .venv/bin/ansible-playbook -i inventory/production.yml playbooks/monitor.yml
+#
+# The agents need the hub's public key, which the hub makes on its first start: run once, copy the key from the hub's
+# "Add system" dialog into system_monitoring_agent_public_key (group_vars/all), list the monitor host's address in
+# terra_monitor_networks (the agents' firewall opens 45876 to it), and run again.
+#
+# Tags: the host base's (host, ...), beszel, gatus, agent.
+- name: Monitor host base
+  ansible.builtin.import_playbook: host.yml
+  vars:
+    terra_host_play_hosts: monitor
+
+- name: Monitor
+  hosts: monitor
+  become: true
+  pre_tasks:
+    - name: Refuse to run without Beszel's first administrator
+      ansible.builtin.assert:
+        that:
+          - beszel_admin_email | length > 0
+          - beszel_admin_password | length >= 8
+        fail_msg: >-
+          Set terra_monitor_admin_email and vault_beszel_admin_password (inventory/group_vars/monitor/vault.yml, made
+          with ansible-vault create; docs/monitoring.md). Without them the hub's first visitor becomes its administrator.
+        quiet: true
+      tags: [always]
+  tasks:
+    - name: Deploy Beszel's hub
+      ansible.builtin.include_role:
+        name: yourorg.shared_roles.beszel
+        apply: {tags: [beszel]}
+      tags: [beszel]
+
+    - name: Deploy Gatus
+      ansible.builtin.include_role:
+        name: yourorg.shared_roles.gatus
+        apply: {tags: [gatus]}
+      tags: [gatus]
+
+- name: Beszel agents on the terra hosts
+  hosts: tile_backend:terra_backend:terra_web
+  become: true
+  tasks:
+    - name: Deploy Beszel's agent
+      ansible.builtin.include_role:
+        name: yourorg.shared_roles.system_monitoring_agent
+        apply: {tags: [agent]}
+      when: system_monitoring_agent_public_key | default('') | length > 0
+      tags: [agent]
