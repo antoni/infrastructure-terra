@@ -1,0 +1,113 @@
+---
+# Layout under terra_web_root:
+#   builds/<id>/   one directory per build, as the build wrote it (plus .gz copies)
+#   current        -> builds/<id>, switched atomically; nginx serves it
+#   pool/assets/, pool/vendor/   the hashed files of every kept build, so a page of the previous build that is still
+#                  open loads its lazy chunks (the locale's messages, the workers, the TV controls) after a deploy
+- name: Create the web app's directories
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+  loop:
+    - "{{ terra_web_root }}"
+    - "{{ terra_web_root }}/builds"
+    - "{{ terra_web_root }}/pool"
+    - "{{ terra_web_root }}/pool/assets"
+    - "{{ terra_web_root }}/pool/vendor"
+
+- name: Copy the build
+  ansible.builtin.copy:
+    src: "{{ terra_web_build_dir }}/"
+    dest: "{{ terra_web_root }}/builds/{{ terra_web_active_build }}/"
+    owner: root
+    group: root
+    mode: "0644"
+    directory_mode: "0755"
+
+- name: Add its hashed files to the pool
+  ansible.builtin.copy:
+    src: "{{ terra_web_root }}/builds/{{ terra_web_active_build }}/{{ item }}/"
+    dest: "{{ terra_web_root }}/pool/{{ item }}/"
+    remote_src: true
+    owner: root
+    group: root
+    mode: "0644"
+    directory_mode: "0755"
+  loop: [assets, vendor]
+
+# gzip -n leaves the name and time out, so the same file always compresses to the same bytes.
+- name: Precompress the text files
+  ansible.builtin.shell:
+    cmd: |
+      set -euo pipefail
+      for dir in "{{ terra_web_root }}/builds/{{ terra_web_active_build }}" "{{ terra_web_root }}/pool"; do
+        find "$dir" -type f \( -name '*.html' -o -name '*.js' -o -name '*.mjs' -o -name '*.css' -o -name '*.json' \
+          -o -name '*.svg' -o -name '*.txt' -o -name '*.webmanifest' \) -print | while read -r file; do
+          if [ ! -e "$file.gz" ] || [ "$file" -nt "$file.gz" ]; then
+            gzip -9 -n -k -f "$file"
+            chmod 0644 "$file.gz"
+            echo "compressed $file"
+          fi
+        done
+      done
+    executable: /bin/bash
+  register: terra_web_precompress_run
+  changed_when: terra_web_precompress_run.stdout | length > 0
+  when:
+    - terra_web_precompress | bool
+    - not ansible_check_mode
+
+- name: Read the active build
+  ansible.builtin.command:
+    argv: [readlink, "{{ terra_web_root }}/current"]
+  register: terra_web_current
+  changed_when: false
+  failed_when: false
+  check_mode: false
+
+# A relative link, switched with a rename, so a request sees the old build or the new one, never neither.
+- name: Switch to the build
+  ansible.builtin.shell:
+    cmd: |
+      set -euo pipefail
+      cd {{ terra_web_root | quote }}
+      touch builds/{{ terra_web_active_build | quote }}
+      ln -sfn builds/{{ terra_web_active_build | quote }} .current.next
+      mv -T .current.next current
+    executable: /bin/bash
+  when: terra_web_current.stdout | trim != 'builds/' ~ terra_web_active_build
+  changed_when: true
+
+# Keeps the active build and the newest others (by when they were last activated), and in the pool only the hashed
+# files some kept build has.
+- name: Remove older builds and their hashed files
+  ansible.builtin.shell:
+    cmd: |
+      set -euo pipefail
+      cd {{ terra_web_root | quote }}
+      active=$(basename "$(readlink current)")
+      # awk rather than head, which would close the pipe early; grep finds nothing when only one build exists.
+      keep=$( { echo "$active"; ls -1t builds | { grep -vx "$active" || true; } | awk 'NR < {{ terra_web_keep_builds | int }}'; } | sort -u)
+      for build in builds/*; do
+        name=$(basename "$build")
+        if ! printf '%s\n' "$keep" | grep -qx "$name"; then rm -rf -- "$build"; echo "removed build $name"; fi
+      done
+      for dir in assets vendor; do
+        find "pool/$dir" -type f -print | while read -r file; do
+          rel=${file#pool/}
+          base=${rel%.gz}
+          found=no
+          for name in $keep; do
+            if [ -e "builds/$name/$base" ]; then found=yes; break; fi
+          done
+          if [ "$found" = no ]; then rm -f -- "$file"; echo "removed $file"; fi
+        done
+        find "pool/$dir" -mindepth 1 -type d -empty -delete
+      done
+    executable: /bin/bash
+  register: terra_web_prune
+  changed_when: terra_web_prune.stdout | length > 0
+  when: not ansible_check_mode

@@ -25,7 +25,7 @@ rehearsal at a time, and `--clean` after a `--keep`.
 What differs from a real host, on purpose:
 
 - `time_sync` refuses containers: the `time` tag is skipped. `sysctl_baseline` writes its file but applies nothing.
-- The certificate is self-signed for `tiles.rehearsal.test`, `api.rehearsal.test` (and `web.rehearsal.test`) (manual
+- The certificate is self-signed for `tiles.rehearsal.test`, `api.rehearsal.test`, `web.rehearsal.test` (manual
   certificate mode, as on the throwaway VPS); Let's Encrypt cannot reach a container.
 - Secrets are stand-ins written into the rehearsal's inventory, never the vault; GlitchTip and Umami are left out
   (`terra_glitchtip_enabled`, `terra_umami_enabled`), and the API starts against the Firebase Auth emulator's address
@@ -49,12 +49,14 @@ What differs from a real host, on purpose:
    default and allows exactly 22 (limited), 80 and 443; CrowdSec and its bouncer, nginx, Docker and sshd run; the
    kernel settings file, journald's limits and the update timer are there.
 2. **stack**: a synthetic release copied to the host; `tile_backend_host.yml`, `terra_backend_host.yml` (PostGIS, the
-   migrations, the feed workers, the API); both again with nothing changed. From outside
+   migrations, the feed workers, the API) and `terra_web_host.yml`; all three again with nothing changed. From outside
    the host (curl to its published ports, through UFW and nginx): the tile origin's health, capabilities and a tile; the
    API's health, the HTTP redirect, the active release's capabilities with HSTS, bulletins and zones read from PostGIS,
    the stand-in provider recorded by the feed workers with its fetch time, a terrain query whose elevation, slope and
    aspect match the fixture's (GDAL reading the COG through the read-only release mount), 401 for `/api/me`, 404 outside
-   `/api/`.
+   `/api/`; the web app's page with `no-cache`, the SPA fallback, a hashed file `immutable` and gzipped, MapLibre's
+   `.mjs` as JavaScript, `sw.js` revalidated, a 404 for a missing file, `/api` through the web app. Then a second web
+   build (served; the first build's hashed files still served) and the first again (a rollback).
 
 ```sh
 .venv/bin/python -u tests/stack_rehearsal.py --phases host,stack --keep          # leave everything for a look
@@ -63,11 +65,12 @@ docker exec -it terra-rehearsal-stack bash
 .venv/bin/python tests/stack_rehearsal.py --clean                                 # then remove it
 ```
 
-## Images
+## Images and the web build
 
 The stack phase needs terra's API, migrate and feed-worker images of one commit, at the tag of `terra_api_image` in
 `inventory/group_vars/terra_backend/vars.yml` (the deployment's own migrate and feed-worker tags may lag behind it), as
-`docker save` archives in `.images/` (the script saves them from this machine's Docker when an archive is missing). Build them from a clean export of a terra commit, so that uncommitted work in the checkout does not leak in:
+`docker save` archives in `.images/` (the script saves them from this machine's Docker when an archive is missing), and
+the web app's build. Build them from a clean export of a terra commit, so that uncommitted work in the checkout does not leak in:
 
 ```sh
 rev=$(git -C ../terra rev-parse HEAD); tag=${rev:0:12}; src=$(mktemp -d)
@@ -75,6 +78,7 @@ git -C ../terra archive "$rev" | tar -x -C "$src"
 for app in api migrate feed-workers; do
   docker build -f "$src/apps/$app/Dockerfile" --build-arg REVISION="$rev" -t "terra-$app:$tag" "$src"
 done
+# the web app: in terra, pnpm --filter @terra/web build (apps/web/dist), or pass --web-dist
 ```
 
 then set that tag in `terra_api_image`. Last run: terra `b1feec0` (2026-10-21), every phase passing.

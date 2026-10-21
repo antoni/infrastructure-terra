@@ -22,6 +22,7 @@ check: $(SHARED_ROLES)
 	.venv/bin/ansible-playbook --syntax-check playbooks/host.yml
 	.venv/bin/ansible-playbook --syntax-check playbooks/tile_backend_host.yml
 	.venv/bin/ansible-playbook --syntax-check playbooks/terra_backend_host.yml
+	.venv/bin/ansible-playbook --syntax-check playbooks/terra_web_host.yml
 	git diff --check
 
 lint:
@@ -39,6 +40,7 @@ rehearse: $(SHARED_ROLES)
 rehearse-host: $(SHARED_ROLES)
 	.venv/bin/python -u tests/stack_rehearsal.py --phases host
 
-# The whole stack on stand-in hosts in containers: host base, tile backend, PostGIS, migrations, feed workers, API (docs/rehearsal.md; needs terra's images and web build).
+# The whole stack on stand-in hosts in containers: host base, tile backend, PostGIS, migrations, feed workers, API, web
+# app (docs/rehearsal.md; needs terra's images and web build).
 rehearse-stack: $(SHARED_ROLES)
 	.venv/bin/python -u tests/stack_rehearsal.py

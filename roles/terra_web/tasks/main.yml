@@ -1,0 +1,54 @@
+---
+- name: Check the platform
+  ansible.builtin.assert:
+    that:
+      - (ansible_facts.distribution == 'Debian' and ansible_facts.distribution_major_version | int >= 13)
+        or (ansible_facts.distribution == 'Ubuntu' and ansible_facts.distribution_version is version('26.04', '>='))
+    fail_msg: >-
+      terra_web supports Debian 13 and Ubuntu 26.04 or newer; this is
+      {{ ansible_facts.distribution }} {{ ansible_facts.distribution_version }}.
+    quiet: true
+
+- name: Check the settings
+  ansible.builtin.assert:
+    that:
+      - terra_web_domain is match('^([a-z0-9]([a-z0-9-]*[a-z0-9])?\.)+[a-z]{2,}$')
+      - terra_web_build_dir | length > 0
+      - terra_web_build_id | length == 0 or terra_web_build_id is match('^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$')
+      - terra_web_keep_builds | int >= 1
+      - terra_web_api_scheme in ['http', 'https']
+      - terra_web_api_servers | length > 0
+      - terra_web_public_scheme in ['https', 'http']
+    fail_msg: >-
+      terra_web needs terra_web_domain (a domain name), terra_web_build_dir (the web app's build on the controller), a
+      safe terra_web_build_id or none, terra_web_keep_builds of 1 or more and the API's address. docs/terra-web.md.
+    quiet: true
+
+- name: Look for the build on the controller
+  ansible.builtin.stat:
+    path: "{{ terra_web_build_dir }}/{{ item }}"
+  loop: [index.html, sw.js]
+  delegate_to: localhost
+  become: false
+  register: terra_web_build_files
+
+- name: Require a web app build
+  ansible.builtin.assert:
+    that: terra_web_build_files.results | rejectattr('stat.exists') | list | length == 0
+    fail_msg: >-
+      {{ terra_web_build_dir }} is not a build of the web app (index.html and sw.js are missing). In terra:
+      pnpm --filter @terra/web build (docs/terra-web.md).
+    quiet: true
+
+- name: Name the build by its content
+  ansible.builtin.set_fact:
+    terra_web_active_build: >-
+      {{ terra_web_build_id if terra_web_build_id | length > 0 else
+         lookup('ansible.builtin.pipe',
+                'cd ' ~ (terra_web_build_dir | quote) ~ ' && find . -type f -print0 | LC_ALL=C sort -z | xargs -0 sha256sum | sha256sum')[:12] }}
+
+- name: Deploy the build
+  ansible.builtin.import_tasks: deploy.yml
+
+- name: Publish it through the shared nginx
+  ansible.builtin.import_tasks: vhost.yml

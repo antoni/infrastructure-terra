@@ -1,0 +1,13 @@
+---
+# Both run, in this order, on one notification: the test first, so a broken configuration stops before the reload.
+- name: Test the nginx configuration (terra web vhost)
+  ansible.builtin.command:
+    argv: [nginx, -t]
+  changed_when: false
+  listen: Reload nginx for the terra web vhost
+
+- name: Reload nginx (terra web vhost)
+  ansible.builtin.systemd_service:
+    name: "{{ terra_web_nginx_service }}"
+    state: reloaded
+  listen: Reload nginx for the terra web vhost

@@ -1,0 +1,136 @@
+# {{ ansible_managed }}
+# The terra web app's vhost on the shared nginx (roles/terra_web): the active build's files, the hashed files of every
+# kept build, the SPA fallback and /api forwarded to the API. Not proxied by Cloudflare: /api carries user data
+# straight to the EU host. Everything it needs is in this file.
+{% macro headers(cache_control) %}
+        add_header Cache-Control "{{ cache_control }}" always;
+        add_header X-Content-Type-Options "nosniff" always;
+        add_header X-Frame-Options "SAMEORIGIN" always;
+        add_header Referrer-Policy "strict-origin-when-cross-origin" always;
+{% if terra_web_public_scheme == 'https' %}
+        add_header Strict-Transport-Security "max-age={{ terra_web_hsts_max_age }}" always;
+{% endif %}
+{% endmacro %}
+{% macro forward() %}
+        proxy_http_version 1.1;
+        proxy_set_header Connection        "";
+        proxy_set_header Host              {{ terra_web_api_host if terra_web_api_host | length > 0 else '$host' }};
+        proxy_set_header X-Real-IP         $remote_addr;
+        proxy_set_header X-Forwarded-For   $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_set_header X-Forwarded-Host  $host;
+        proxy_redirect off;
+{% if terra_web_api_scheme == 'https' %}
+        proxy_ssl_server_name on;
+        proxy_ssl_name {{ terra_web_api_host if terra_web_api_host | length > 0 else '$host' }};
+        proxy_ssl_verify on;
+        proxy_ssl_trusted_certificate /etc/ssl/certs/ca-certificates.crt;
+{% endif %}
+{% endmacro %}
+upstream terra_web_api {
+{% for server in terra_web_api_servers %}
+    server {{ server }};
+{% endfor %}
+{% if terra_web_api_keepalive | int > 0 %}
+    keepalive {{ terra_web_api_keepalive }};
+{% endif %}
+}
+
+{% if terra_web_public_scheme == 'https' %}
+server {
+    listen 80;
+{% if terra_web_listen_ipv6 | bool %}
+    listen [::]:80;
+{% endif %}
+    server_name {{ terra_web_domain }};
+
+    location / {
+        return 301 https://$host$request_uri;
+    }
+}
+
+server {
+{% if terra_web_nginx_http2_directive | bool %}
+    listen 443 ssl;
+{% if terra_web_listen_ipv6 | bool %}
+    listen [::]:443 ssl;
+{% endif %}
+    http2 on;
+{% else %}
+    listen 443 ssl http2;
+{% if terra_web_listen_ipv6 | bool %}
+    listen [::]:443 ssl http2;
+{% endif %}
+{% endif %}
+    server_name {{ terra_web_domain }};
+
+    ssl_certificate     {{ terra_web_tls_certificate }};
+    ssl_certificate_key {{ terra_web_tls_certificate_key }};
+    ssl_protocols TLSv1.2 TLSv1.3;
+    ssl_session_timeout 1d;
+    ssl_session_cache shared:terra_web_ssl:10m;
+    ssl_session_tickets off;
+{% else %}
+server {
+    listen 80;
+{% if terra_web_listen_ipv6 | bool %}
+    listen [::]:80;
+{% endif %}
+    server_name {{ terra_web_domain }};
+{% endif %}
+
+    server_tokens off;
+    root {{ terra_web_root }}/current;
+    index index.html;
+    gzip_static {{ 'on' if terra_web_precompress | bool else 'off' }};
+    # The ETag and Last-Modified of the file, so revalidating costs a 304.
+    etag on;
+{% for cidr in terra_web_allow_cidrs %}
+    allow {{ cidr }};
+{% endfor %}
+{% if terra_web_allow_cidrs | length > 0 %}
+    deny all;
+{% endif %}
+
+    # Hashed files: never change under their name, served from the pool of every kept build.
+    location ^~ /assets/ {
+        root {{ terra_web_root }}/pool;
+{{ headers('public, max-age=' ~ terra_web_immutable_cache_seconds ~ ', immutable') }}        try_files $uri =404;
+    }
+
+    # MapLibre's prebuilt modules, under a versioned path (apps/web/vite.config.ts, maplibreFromVendor). Module scripts
+    # need a JavaScript type, which the packaged mime.types does not give .mjs.
+    location ^~ /vendor/ {
+        root {{ terra_web_root }}/pool;
+        types {
+            application/javascript js mjs;
+            application/json map;
+        }
+        default_type application/octet-stream;
+{{ headers('public, max-age=' ~ terra_web_immutable_cache_seconds ~ ', immutable') }}        try_files $uri =404;
+    }
+
+    # The service worker: always revalidated, so a new build reaches every browser on its next visit.
+    location = /sw.js {
+{{ headers(terra_web_mutable_cache_control) }}        try_files $uri =404;
+    }
+
+    location = /healthz {
+        access_log off;
+{{ forward() }}        proxy_pass {{ terra_web_api_scheme }}://terra_web_api;
+    }
+
+    location ^~ /api/ {
+{{ forward() }}        proxy_pass {{ terra_web_api_scheme }}://terra_web_api;
+    }
+
+    # A missing file with an extension is a 404, not the app.
+    location ~ \.[A-Za-z0-9]+$ {
+{{ headers(terra_web_mutable_cache_control) }}        try_files $uri =404;
+    }
+
+    # Every other path is the app (/{locale}/map, old formats it rewrites itself) or a directory's index.
+    location / {
+{{ headers(terra_web_mutable_cache_control) }}        try_files $uri $uri/index.html /index.html;
+    }
+}

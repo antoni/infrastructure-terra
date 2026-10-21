@@ -1,0 +1,24 @@
+---
+# The web app on a host: the host base (hardening, Docker, the shared nginx, CrowdSec: host.yml) and the web app's
+# build on that nginx (roles/terra_web), /api forwarded to the API. The default way to host it until the plan decides
+# between nginx on the host and Cloudflare Pages (docs/terra-web.md).
+#
+#   # in terra: pnpm --filter @terra/web build
+#   .venv/bin/ansible-playbook -i inventory/hosts.local.yml playbooks/terra_web_host.yml \
+#     [-e terra_web_build_dir=/path/to/apps/web/dist]
+#
+# Tags: the host base's (host, or one of base, ssh, firewall, time, sysctl, logs, updates, docker, proxy, crowdsec), web.
+- name: Web app host base
+  ansible.builtin.import_playbook: host.yml
+  vars:
+    terra_host_play_hosts: terra_web
+
+- name: Web app
+  hosts: terra_web
+  become: true
+  tasks:
+    - name: Deploy the web app
+      ansible.builtin.include_role:
+        name: terra_web
+        apply: {tags: [web]}
+      tags: [web]

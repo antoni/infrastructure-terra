@@ -9,10 +9,11 @@ stack's containers, its firewall and its sshd never touch the machine running th
               documented two runs), a repeat with no changes; then SSH (the administrator's key and sudo work, root and
               passwords are refused), UFW, CrowdSec, the kernel, journald and update settings are checked.
   stack       a synthetic release (with the API's terrain fixture), the tile backend, PostGIS with the migrations, the
-              feed workers (reading a local stand-in for a warning service) and the API, deployed by
-              tile_backend_host.yml and terra_backend_host.yml, run again with nothing changed, then smoke-tested from
-              outside through the host's firewall and nginx: tiles, the API's health, capabilities, bulletins (the
-              database) and a terrain query (the release mount).
+              feed workers (reading a local stand-in for a warning service), the API and the web app, deployed by
+              tile_backend_host.yml, terra_backend_host.yml and terra_web_host.yml, run again with nothing changed, then
+              smoke-tested from outside through the host's firewall and nginx: tiles, the API's health, capabilities,
+              bulletins (the database) and a terrain query (the release mount), the web app's page, SPA fallback,
+              hashed files, /api; then a second web build and a rollback.
 
 GlitchTip and Umami (terra_backend_host.yml's glitchtip and umami tags) and time_sync (which refuses containers) are
 left out. Nothing reaches a real host; the containers fetch packages and images from the internet as a new VPS would.
@@ -22,7 +23,8 @@ left out. Nothing reaches a real host; the containers fetch packages and images 
   .venv/bin/python tests/stack_rehearsal.py --clean
 
 The images come from terra (see --terra and docs/rehearsal.md): terra-api, terra-migrate and terra-feed-workers of one
-commit, at the tag of terra_api_image in group_vars/terra_backend/vars.yml, saved to .images/ when missing there. Work files are in .rehearsal-stack/ (removed afterwards unless --keep).
+commit, at the tag of terra_api_image in group_vars/terra_backend/vars.yml, saved to .images/ when missing there; the
+web app's build from <terra>/apps/web/dist. Work files are in .rehearsal-stack/ (removed afterwards unless --keep).
 """
 import argparse
 import json
@@ -373,13 +375,17 @@ def phase_stack(ports, inv, terra, web_dist):
     playbook(inv, "tile_backend_host.yml")
     log("terra_backend_host.yml (without GlitchTip and Umami)")
     playbook(inv, "terra_backend_host.yml")
-    log("Both again: nothing changes")
-    for name in ("tile_backend_host.yml", "terra_backend_host.yml"):
-        extra = []
+    log("terra_web_host.yml")
+    playbook(inv, "terra_web_host.yml", "-e", f"terra_web_build_dir={web_dist}")
+    log("All three again: nothing changes")
+    for name in ("tile_backend_host.yml", "terra_backend_host.yml", "terra_web_host.yml"):
+        extra = ["-e", f"terra_web_build_dir={web_dist}"] if name == "terra_web_host.yml" else []
         # The terra_backend role runs the one-shot migrations on every deploy by design, which is not a change.
         playbook(inv, name, *extra, expect_unchanged=True)
 
     smoke_stack(ports)
+    smoke_web(ports)
+    web_builds(ports, inv, web_dist)
 
 
 def smoke_stack(ports):
@@ -412,6 +418,44 @@ def smoke_stack(ports):
            f"API: a terrain query reads the release's COGs through the read-only mount ({values})")
     expect(status(curl(ports, NAMES["api"], "/api/me")) == 401, "API: /api/me needs a signed-in user")
     expect(status(curl(ports, NAMES["api"], "/")) == 404, "API: nothing outside /api and /healthz")
+
+
+def smoke_web(ports):
+    log("Smoke tests from outside the host: the web app")
+    page = curl(ports, NAMES["web"], "/", "-D", "-")
+    expect(status(page) == 200 and '<div id="root">' in page and "cache-control: no-cache" in page.lower(),
+           "web: the page, revalidated on every use")
+    expect('<div id="root">' in curl(ports, NAMES["web"], "/pl/map"), "web: the SPA fallback for /{locale}/...")
+    asset = next(part.split('"')[0] for part in page.split('src="')[1:] if part.startswith("/assets/"))
+    headers = curl(ports, NAMES["web"], asset, "-D", "-", "-o", "/dev/null", "-H", "Accept-Encoding: gzip")
+    expect("immutable" in headers and "content-encoding: gzip" in headers.lower(), "web: hashed files cached for good, gzipped")
+    vendor = curl(ports, NAMES["web"], "/vendor/maplibre-gl@6.11.2/maplibre-gl.mjs", "-D", "-", "-o", "/dev/null")
+    expect("content-type: application/javascript" in vendor.lower(), "web: MapLibre's .mjs modules as JavaScript")
+    expect("cache-control: no-cache" in curl(ports, NAMES["web"], "/sw.js", "-D", "-", "-o", "/dev/null").lower(),
+           "web: the service worker is revalidated")
+    expect(status(curl(ports, NAMES["web"], "/assets/missing-0000.js", "-o", "/dev/null")) == 404, "web: a missing file is a 404")
+    web_api = curl(ports, NAMES["web"], "/api/capabilities")
+    expect(status(web_api) == 200 and RELEASE in web_api, "web: /api reaches the API")
+
+
+def web_builds(ports, inv, web_dist):
+    log("A second web build, then the first again (a rollback)")
+    page = curl(ports, NAMES["web"], "/")
+    asset = next(part.split('"')[0] for part in page.split('src="')[1:] if part.startswith("/assets/"))
+    second = WORK / "web-second"
+    shutil.rmtree(second, ignore_errors=True)
+    shutil.copytree(web_dist, second)
+    lazy = WORK / "web-second/assets/rehearsal-second-0000.js"
+    lazy.write_text("// only in the second build\n")
+    (second / "index.html").write_text((second / "index.html").read_text().replace("</head>", "<!-- second --></head>"))
+    playbook(inv, "terra_web_host.yml", "--tags", "web", "-e", f"terra_web_build_dir={second}")
+    expect("<!-- second -->" in curl(ports, NAMES["web"], "/"), "web: the second build is served")
+    expect(status(curl(ports, NAMES["web"], asset, "-o", "/dev/null")) == 200,
+           "web: the first build's hashed files are still served (open tabs keep working)")
+    playbook(inv, "terra_web_host.yml", "--tags", "web", "-e", f"terra_web_build_dir={web_dist}")
+    expect("<!-- second -->" not in curl(ports, NAMES["web"], "/"), "web: back to the first build")
+    expect(status(curl(ports, NAMES["web"], "/assets/rehearsal-second-0000.js", "-o", "/dev/null")) == 200,
+           "web: the second build's files stay while it is among the kept builds")
 
 
 def run_phases(phases, ports, inv, terra, web_dist):

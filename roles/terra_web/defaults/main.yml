@@ -1,0 +1,57 @@
+---
+# The terra web app (terra: apps/web) served by the host's shared nginx: the files of its Vite build, one directory per
+# build with an atomic switch, the hashed files of every kept build in one pool (a tab still running the previous build
+# can load its lazy chunks after a deploy), the SPA fallback, and /api proxied to the API. docs/terra-web.md.
+
+# The public name, not proxied by Cloudflare: /api goes through it to the EU host (technical plan, "Hosting and data
+# residency").
+terra_web_domain: ""
+
+# --- The build ------------------------------------------------------------------------------------------------------------
+# Required: the build's directory on the controller (terra: `pnpm --filter @terra/web build` writes apps/web/dist).
+terra_web_build_dir: ""
+# A name for the build; "" names it by its content (the first 12 hex digits of a hash over every file), so the same
+# build deploys to the same directory and a repeat run changes nothing.
+terra_web_build_id: ""
+
+# --- On the host ------------------------------------------------------------------------------------------------------------
+terra_web_root: /srv/terra-web
+# Builds kept for a rollback (the active one is always kept), and whose hashed files stay in the pool.
+terra_web_keep_builds: 5
+# Precompressed copies (gzip -9) next to every text file, served with gzip_static: smaller than on-the-fly gzip at
+# level 5 and no CPU per request.
+terra_web_precompress: true
+
+# --- /api and /healthz ------------------------------------------------------------------------------------------------------
+# The API's address as nginx reaches it: on the same host its loopback port (terra_api_host_port), otherwise its
+# public name over https.
+terra_web_api_scheme: http
+terra_web_api_servers: ["127.0.0.1:8081"]
+# The Host header and TLS name for an API elsewhere ("" sends the web app's own Host, as for the API on this host).
+terra_web_api_host: ""
+terra_web_api_keepalive: 16
+
+# --- Caching ------------------------------------------------------------------------------------------------------------------
+# Hashed files (/assets/, /vendor/maplibre-gl@<version>/) never change under their name.
+terra_web_immutable_cache_seconds: 31536000
+# Everything else (index.html, sw.js, the legal pages) is revalidated on every use (ETag).
+terra_web_mutable_cache_control: no-cache
+
+# --- The vhost on the shared nginx --------------------------------------------------------------------------------------------
+terra_web_public_scheme: https
+terra_web_tls_certificate: "/etc/letsencrypt/live/{{ terra_web_domain }}/fullchain.pem"
+terra_web_tls_certificate_key: "/etc/letsencrypt/live/{{ terra_web_domain }}/privkey.pem"
+terra_web_nginx_sites_available_dir: /etc/nginx/sites-available
+terra_web_nginx_sites_enabled_dir: /etc/nginx/sites-enabled
+terra_web_nginx_service: nginx
+terra_web_nginx_vhost_name: "{{ terra_web_domain }}.conf"
+terra_web_nginx_http2_directive: false
+terra_web_listen_ipv6: "{{ (ansible_facts.default_ipv6 | default({})) | length > 0 }}"
+terra_web_hsts_max_age: 31536000
+# Limit the vhost to these networks (a private rehearsal); [] = everyone.
+terra_web_allow_cidrs: []
+
+# --- Checks after deploying ---------------------------------------------------------------------------------------------------
+terra_web_smoke_tests: true
+# Also ask the API through the web app's /api (needs the API and an active release).
+terra_web_smoke_api: true

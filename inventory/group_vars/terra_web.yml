@@ -1,0 +1,20 @@
+---
+# The web app on the host's shared nginx (playbooks/terra_web_host.yml, roles/terra_web; docs/terra-web.md). The plan
+# leaves web hosting open (nginx on the host or Cloudflare Pages: finishing-plan.md, "Decisions only you can make");
+# this is the default until that is decided. terra_web_domain comes from the environment (group_vars/all/host.yml).
+
+# The build to deploy, made in terra with `pnpm --filter @terra/web build` (the Firebase web config and anything else
+# the build reads come from that build's environment: docs/terra-web.md, "The build").
+terra_web_build_dir: "{{ playbook_dir }}/../../terra/apps/web/dist"
+
+# /api and /healthz go to the API. On a host that also runs it (terra_backend), its loopback port; a web host of its own
+# sets terra_web_api_scheme: https, terra_web_api_servers: ["<api name>:443"] and terra_web_api_host: <api name>.
+terra_web_api_servers: ["127.0.0.1:{{ terra_api_host_port | default(8081) }}"]
+
+# The certificate follows the proxy's settings, as the tile vhost's does (tile_backend.yml).
+terra_web_tls_certificate: >-
+  {{ reverse_proxy_ssl_certificate if (reverse_proxy_certificate_mode | default('letsencrypt_nginx')) == 'manual'
+     else '/etc/letsencrypt/live/' ~ terra_web_domain ~ '/fullchain.pem' }}
+terra_web_tls_certificate_key: >-
+  {{ reverse_proxy_ssl_certificate_key if (reverse_proxy_certificate_mode | default('letsencrypt_nginx')) == 'manual'
+     else '/etc/letsencrypt/live/' ~ terra_web_domain ~ '/privkey.pem' }}

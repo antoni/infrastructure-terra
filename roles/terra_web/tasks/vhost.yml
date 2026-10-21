@@ -1,0 +1,115 @@
+---
+- name: Look for nginx
+  ansible.builtin.stat:
+    path: "{{ terra_web_nginx_sites_available_dir }}"
+  register: terra_web_nginx_dir
+
+- name: Require the shared nginx
+  ansible.builtin.assert:
+    that: terra_web_nginx_dir.stat.isdir | default(false)
+    fail_msg: "{{ terra_web_nginx_sites_available_dir }} is missing: install the shared nginx (reverse_proxy) first."
+    quiet: true
+  when: not ansible_check_mode
+
+- name: Look for the certificate
+  ansible.builtin.stat:
+    path: "{{ terra_web_tls_certificate }}"
+  register: terra_web_certificate
+  when: terra_web_public_scheme == 'https'
+
+- name: Require the certificate
+  ansible.builtin.assert:
+    that: terra_web_certificate.stat.exists
+    fail_msg: >-
+      {{ terra_web_tls_certificate }} does not exist. List {{ terra_web_domain }} in reverse_proxy_certificates (the
+      shared nginx obtains it), or point terra_web_tls_certificate at the certificate.
+    quiet: true
+  when:
+    - terra_web_public_scheme == 'https'
+    - not ansible_check_mode
+
+- name: Write the web app's vhost
+  ansible.builtin.template:
+    src: nginx-vhost.conf.j2
+    dest: "{{ terra_web_nginx_sites_available_dir }}/{{ terra_web_nginx_vhost_name }}"
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Reload nginx for the terra web vhost
+
+- name: Enable the web app's vhost
+  ansible.builtin.file:
+    src: "{{ terra_web_nginx_sites_available_dir }}/{{ terra_web_nginx_vhost_name }}"
+    dest: "{{ terra_web_nginx_sites_enabled_dir }}/{{ terra_web_nginx_vhost_name }}"
+    state: link
+  notify: Reload nginx for the terra web vhost
+
+- name: Apply the vhost
+  ansible.builtin.meta: flush_handlers
+
+- name: Smoke check the web app through nginx
+  when:
+    - terra_web_smoke_tests | bool
+    - not ansible_check_mode
+  vars:
+    terra_web_base: "{{ terra_web_public_scheme }}://127.0.0.1"
+  block:
+    - name: The page, at the root and at an app path (the SPA fallback)
+      ansible.builtin.uri:
+        url: "{{ terra_web_base }}{{ item }}"
+        headers:
+          Host: "{{ terra_web_domain }}"
+        validate_certs: false
+        return_content: true
+      loop: [/, /en/map, /pl/map]
+      register: terra_web_pages
+      changed_when: false
+
+    - name: The page is the build's index.html, revalidated on every use
+      ansible.builtin.assert:
+        that:
+          - item.content is search('<div id="root">')
+          - item.cache_control | default('') == terra_web_mutable_cache_control
+          - item.x_content_type_options | default('') == 'nosniff'
+        fail_msg: "{{ item.item }} did not return the web app's index.html with Cache-Control {{ terra_web_mutable_cache_control }}."
+        quiet: true
+      loop: "{{ terra_web_pages.results }}"
+      loop_control:
+        label: "{{ item.item }}"
+
+    - name: Find a hashed file the page loads
+      ansible.builtin.set_fact:
+        terra_web_asset: "{{ terra_web_pages.results[0].content | regex_search('/assets/[^\"]+\\.js') }}"
+
+    - name: A hashed file is cached for good, and served compressed
+      ansible.builtin.uri:
+        url: "{{ terra_web_base }}{{ terra_web_asset }}"
+        headers:
+          Host: "{{ terra_web_domain }}"
+          Accept-Encoding: gzip
+        validate_certs: false
+        decompress: false
+      register: terra_web_asset_response
+      changed_when: false
+      failed_when: >-
+        terra_web_asset_response.status != 200
+        or 'immutable' not in (terra_web_asset_response.cache_control | default(''))
+        or (terra_web_precompress | bool and terra_web_asset_response.content_encoding | default('') != 'gzip')
+
+    - name: A missing file is a 404, not the app
+      ansible.builtin.uri:
+        url: "{{ terra_web_base }}/assets/missing-00000000.js"
+        headers:
+          Host: "{{ terra_web_domain }}"
+        validate_certs: false
+        status_code: 404
+      changed_when: false
+
+    - name: The API answers through the web app's /api
+      ansible.builtin.uri:
+        url: "{{ terra_web_base }}/api/capabilities"
+        headers:
+          Host: "{{ terra_web_domain }}"
+        validate_certs: false
+      changed_when: false
+      when: terra_web_smoke_api | bool

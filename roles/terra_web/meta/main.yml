@@ -1,0 +1,24 @@
+---
+galaxy_info:
+  role_name: terra_web
+  namespace: local
+  author: infrastructure-terra
+  description: >-
+    The terra web app (terra: apps/web, its Vite build) as static files on the host's shared nginx: one directory per
+    build with an atomic switch, hashed files kept across builds, the SPA fallback, /api proxied to the API.
+    Written here because the shared roles repository is not edited from this one; it may move there later.
+  license: MIT
+  min_ansible_version: "2.21"
+  platforms:
+    - name: Debian
+      versions:
+        - trixie
+    - name: Ubuntu
+      versions:
+        - resolute
+  galaxy_tags:
+    - nginx
+    - web
+
+# nginx (reverse_proxy) comes first; this role checks for it.
+dependencies: []
