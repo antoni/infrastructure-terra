@@ -37,7 +37,7 @@ All in `roles/terra_api/defaults/main.yml`; the deployment's values in `inventor
 
 | Variable | Here | Meaning |
 | --- | --- | --- |
-| `terra_api_image`, `terra_api_image_archives` | `terra-api:b54b97569adf`, its archive in `.images/` | the image, by tag or digest |
+| `terra_api_image`, `terra_api_image_archives` | `terra-api:f7ae0497abbb`, its archive in `.images/` | the image, by tag or digest |
 | `terra_api_database_url` | the `terra_api` user and its vault password | `postgres://terra_api:…@terra-backend-postgres:5432/terra` |
 | `terra_api_networks` | `[terra_backend_db]` | networks to join |
 | `terra_api_release_root` | `/opt/mountain_tile_backend/releases` | mounted read-only |
@@ -46,7 +46,10 @@ All in `roles/terra_api/defaults/main.yml`; the deployment's values in `inventor
 | `terra_api_firebase_credentials` | `vault_terra_api_firebase_credentials`, optional | the service account's JSON key |
 | `terra_api_invite_only`, `terra_api_trust_proxy` | `true`, `true` | `INVITE_ONLY`, `API_TRUST_PROXY` |
 | `terra_api_reads_per_minute`, `terra_api_writes_per_minute` | `""` (the API's defaults) | the API's own limits per client |
-| `terra_api_telemetry_*` | empty | what `/api/capabilities` tells the apps about error reports and sampling |
+| `terra_api_telemetry_error_dsn` | unset | GlitchTip's public DSN for the apps' error reports, `https://` only (`TELEMETRY_ERROR_DSN`) |
+| `terra_api_telemetry_error_sample_rate` | unset (the API's 1) | share of error reports sent, 0 to 1 |
+| `terra_api_telemetry_performance_sample_rate` | unset (the API's 0) | share of page views whose real-user measurements the web app sends (`POST /api/rum`, one `rum` log line each), for readers who opted in; 0 to 1 |
+| `terra_api_telemetry_min_level` | unset (the API's `info`) | the lowest level the apps keep in their logs: `debug`, `info`, `warning`, `error` |
 | `terra_api_extra_env` | `{}` | more environment variables |
 | `terra_api_rate_limit_*`, `terra_api_client_max_body_size` | defaults | the vhost's limits |
 
@@ -136,4 +139,8 @@ emulator), its container's health check reports healthy, the database's only cli
 - **The analysis COGs** are read from the tile backend's release tree, which serves no COGs to the public
   (mountain_tile_backend blocks `analysis/`).
 - **HTTP/3** for the API's vhost (phones on mobile networks): measure first.
-- **GlitchTip's DSN for the apps** (`terra_api_telemetry_error_dsn`): GlitchTip has no public name yet.
+- **Telemetry**: nothing is sampled until an inventory sets the `terra_api_telemetry_*` variables (the role refuses a
+  non-https DSN, a rate outside 0 to 1, an unknown level). Real-user measurements need the observability backend that
+  reads the API's `rum` log lines (finishing-plan.md: Grafana with Loki and Tempo, or SigNoz); error reports need
+  GlitchTip's public name.
+- **Routing** (`ROUTING_URL`, GraphHopper): not deployed; the API answers `routing_unavailable` without it.

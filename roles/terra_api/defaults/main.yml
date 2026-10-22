@@ -47,11 +47,15 @@ terra_api_firebase_auth_emulator_host: ""
 terra_api_allow_auth_emulator: false
 
 # --- Telemetry for the apps (added to /api/capabilities; terra: apps/api/internal/server/telemetry.go) --------------------
-# GlitchTip's public DSN for the apps' error reports; "" sends none (GlitchTip has no public name yet).
+# Unset by default: nothing is sampled and no error reports are asked for until an inventory sets these.
+# GlitchTip's public DSN for the apps' error reports (https only); "" sends none (GlitchTip has no public name yet).
 terra_api_telemetry_error_dsn: ""
-# "" keeps the API's defaults (error reports 1, performance 0, level info).
+# Shares from 0 to 1. "" keeps the API's defaults: error reports 1 (of those a DSN allows), performance 0. A performance
+# rate above 0 makes the web app send its real-user measurements (POST /api/rum, one `rum` log line each) for readers
+# who opted in.
 terra_api_telemetry_error_sample_rate: ""
 terra_api_telemetry_performance_sample_rate: ""
+# The lowest level the apps keep in their logs: debug, info, warning or error; "" keeps info.
 terra_api_telemetry_min_level: ""
 
 # --- Access and limits in the API itself ----------------------------------------------------------------------------------

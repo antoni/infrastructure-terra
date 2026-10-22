@@ -114,7 +114,7 @@ terra_database_users:
 # commit. The tags above still name the migrations deployed on the VPS (2026-10-10); terra deploys 00004-00013 after the
 # day-long rehearsal gate (docs/avalanche.md, G1 step 2), and the API with them. The local rehearsal runs all three at
 # this tag (docs/rehearsal.md).
-terra_api_image: terra-api:b54b97569adf
+terra_api_image: terra-api:f7ae0497abbb
 terra_api_image_archives:
   - image: "{{ terra_api_image }}"
     archive: "{{ playbook_dir }}/../.images/{{ terra_api_image | replace(':', '-') }}.tar.gz"

@@ -51,7 +51,8 @@ What differs from a real host, on purpose:
 2. **stack**: a synthetic release copied to the host; `tile_backend_host.yml`, `terra_backend_host.yml` (PostGIS, the
    migrations, the feed workers, the API) and `terra_web_host.yml`; all three again with nothing changed. From outside
    the host (curl to its published ports, through UFW and nginx): the tile origin's health, capabilities and a tile; the
-   API's health, the HTTP redirect, the active release's capabilities with HSTS, bulletins and zones read from PostGIS,
+   API's health, the HTTP redirect, the active release's capabilities with HSTS and the inventory's telemetry settings,
+   a real-user measurement (`POST /api/rum`) answered 204 and logged as one `rum` line, bulletins and zones read from PostGIS,
    the stand-in provider recorded by the feed workers with its fetch time, the database's client sessions only
    `terra_api` and `terra_feeds` (not the owner), `terra_api` refused `CREATE TABLE`, the API container healthy by its
    own health check, a terrain query whose elevation, slope and
@@ -93,4 +94,4 @@ done
 ```
 
 then set that tag in `terra_api_image`. Last run: terra `b54b975`'s images, its web build of 2026-10-21 19:58 (with the headers file `bdc8ed3` committed), the shared roles at
-`d8dd31d` (2026-10-21), every phase passing in 62 minutes.
+`d8dd31d` (2026-10-21), every phase passing in 62 minutes. Then terra `f7ae049`'s images (2026-10-22): the host and stack phases passing in 47 minutes.

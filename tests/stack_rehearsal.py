@@ -190,6 +190,10 @@ def inventory(ports, monitor_ports=None, user="root"):
         "terra_glitchtip_enabled": False,
         "terra_umami_enabled": False,
         "terra_backend_feeds_providers_file": str(WORK / "providers.yaml"),
+        # Telemetry for the apps (unset by default): checked in /api/capabilities, and the real-user measurements line.
+        "terra_api_telemetry_performance_sample_rate": 0.25,
+        "terra_api_telemetry_min_level": "warning",
+        "terra_api_telemetry_error_dsn": "https://rehearsal-key@glitchtip.rehearsal.test/1",
         # The services' own database users (terra's migration 00013).
         "vault_terra_api_database_password": API_DB_PASSWORD,
         "vault_terra_feeds_database_password": "rehearsal-only-feeds-password-0123456789",
@@ -411,6 +415,15 @@ def smoke_stack(ports):
     expect(json.loads(body)["release"] == RELEASE and "telemetry" in json.loads(body),
            "API: the active release's capabilities, with its telemetry settings")
     expect("strict-transport-security" in api_capabilities.lower(), "API: HSTS")
+    telemetry = json.loads(body)["telemetry"]
+    expect(telemetry == {"minLevel": "warning", "performance": {"sampleRate": 0.25},
+                         "errorReports": {"dsn": "https://rehearsal-key@glitchtip.rehearsal.test/1", "sampleRate": 1}},
+           f"API: the inventory's telemetry settings reach the capabilities ({telemetry})")
+    rum = curl(ports, NAMES["web"], "/api/rum", "-X", "POST", "-H", "Content-Type: application/json", "-o", "/dev/null",
+               "--data", '{"client": "web", "locale": "en", "view": "3d", "firstMapPaintMs": 812.5, "tiles": 42}')
+    logged = docker_exec(STACK, "docker", "logs", "--since", "2m", "terra_api-api-1").stdout
+    expect(status(rum) == 204 and any(" rum " in line and "812.5" in line for line in logged.splitlines()),
+           "API: a real-user measurement through the web app's /api is answered 204 and written as one rum log line")
     bulletins = curl(ports, NAMES["api"], "/api/bulletins?lang=en")
     expect(status(bulletins) == 200, "API: bulletins, read from PostGIS over the database's network")
     expect(status(curl(ports, NAMES["api"], "/api/bulletins/zones", "-o", "/dev/null")) == 200, "API: the zones' shapes")
