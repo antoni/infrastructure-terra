@@ -5,7 +5,8 @@ galaxy_info:
   author: infrastructure-terra
   description: >-
     The terra API (terra: apps/api) as a container behind the host's shared nginx, on a name of its own that
-    Cloudflare does not proxy; the database from terra_backend, the release mounted read-only from the tile backend.
+    Cloudflare does not proxy (and, optionally, its public reads alone on a second name that Cloudflare proxies); the
+    database from terra_backend, the release mounted read-only from the tile backend.
     Written here because the shared roles repository is not edited from this one; it may move there later.
   license: MIT
   min_ansible_version: "2.21"

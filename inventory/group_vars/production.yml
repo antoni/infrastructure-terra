@@ -11,5 +11,8 @@ terra_firebase_project_id: REPLACE_WITH_PRODUCTION_FIREBASE_PROJECT
 # true once the tiles' name is proxied by Cloudflare (the zone on Cloudflare, a Cache Rule for tiles and release files:
 # technical plan, "CDN plan and cost").
 terra_tiles_behind_cloudflare: false
+# true once the zone is on Cloudflare with the public-reads name proxied and its Cache Rule (docs/terra-api.md, "The
+# public-reads name"): reads.<domain> then serves the API's public reads through the CDN.
+terra_api_public_reads_enabled: false
 # On once the B2 bucket and key are in the vault (docs/backups.md).
 terra_backups_enabled: false

@@ -1,0 +1,83 @@
+---
+# The public reads on their own name, proxied by Cloudflare (docs/terra-api.md, "The public-reads name"). Runs after
+# vhost.yml: the shared nginx is there and the API answers through it.
+- name: Look for Cloudflare's ranges (the cloudflare_real_ip snippet)
+  ansible.builtin.stat:
+    path: "{{ terra_api_public_reads_real_ip_snippet }}"
+  register: terra_api_public_reads_real_ip
+
+- name: Require Cloudflare's ranges
+  ansible.builtin.assert:
+    that: terra_api_public_reads_real_ip.stat.exists
+    fail_msg: >-
+      {{ terra_api_public_reads_real_ip_snippet }} does not exist. Run the cloudflare_real_ip role on this host first
+      (playbooks/terra_backend_host.yml does when terra_api_public_reads_domain is set): the public-reads vhost takes the
+      client's address from Cloudflare's header only for Cloudflare's ranges, and refuses everyone else.
+    quiet: true
+  when: not ansible_check_mode
+
+- name: Look for the public-reads certificate
+  ansible.builtin.stat:
+    path: "{{ terra_api_public_reads_tls_certificate }}"
+  register: terra_api_public_reads_certificate
+  when: terra_api_public_scheme == 'https'
+
+- name: Require the public-reads certificate
+  ansible.builtin.assert:
+    that: terra_api_public_reads_certificate.stat.exists
+    fail_msg: >-
+      {{ terra_api_public_reads_tls_certificate }} does not exist. List {{ terra_api_public_reads_domain }} in
+      reverse_proxy_certificates (the shared nginx obtains it; HTTP-01 works through Cloudflare's proxy), or point
+      terra_api_public_reads_tls_certificate at a certificate (a Cloudflare Origin CA one, say).
+    quiet: true
+  when:
+    - terra_api_public_scheme == 'https'
+    - not ansible_check_mode
+
+- name: Write the public-reads vhost
+  ansible.builtin.template:
+    src: nginx-public-reads-vhost.conf.j2
+    dest: "{{ terra_api_nginx_sites_available_dir }}/{{ terra_api_public_reads_nginx_vhost_name }}"
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Reload nginx for the terra API vhost
+
+- name: Enable the public-reads vhost
+  ansible.builtin.file:
+    src: "{{ terra_api_nginx_sites_available_dir }}/{{ terra_api_public_reads_nginx_vhost_name }}"
+    dest: "{{ terra_api_nginx_sites_enabled_dir }}/{{ terra_api_public_reads_nginx_vhost_name }}"
+    state: link
+  notify: Reload nginx for the terra API vhost
+
+- name: Apply the public-reads vhost
+  ansible.builtin.meta: flush_handlers
+
+# From the host itself, which the vhost lets in without Cloudflare (the Host header selects it).
+- name: Read the capabilities through the public-reads vhost
+  ansible.builtin.uri:
+    url: "{{ terra_api_public_scheme }}://127.0.0.1/api/capabilities"
+    headers:
+      Host: "{{ terra_api_public_reads_domain }}"
+    validate_certs: false
+  register: terra_api_public_reads_capabilities
+  until: terra_api_public_reads_capabilities.status == 200
+  retries: 5
+  delay: 2
+  check_mode: false
+  changed_when: false
+  when:
+    - terra_api_smoke_capabilities | bool
+    - not ansible_check_mode
+
+- name: The user data is not served on the public-reads name
+  ansible.builtin.uri:
+    url: "{{ terra_api_public_scheme }}://127.0.0.1{{ item }}"
+    headers:
+      Host: "{{ terra_api_public_reads_domain }}"
+    validate_certs: false
+    status_code: 404
+  loop: [/api/me, /api/routes, /healthz]
+  check_mode: false
+  changed_when: false
+  when: not ansible_check_mode

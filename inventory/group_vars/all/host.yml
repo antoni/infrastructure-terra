@@ -19,9 +19,15 @@ terra_api_domain: "{{ ('api.' ~ terra_domain) if terra_domain | length > 0 else 
 terra_web_domain: "{{ terra_domain }}"
 # The tile origin's name: tile_backend hosts read it as mountain_tile_backend_domain, the monitor host to probe it.
 terra_tiles_domain: "{{ ('tiles.' ~ terra_domain) if terra_domain | length > 0 else '' }}"
-# The tiles go through Cloudflare once the domain is on it (technical plan, "CDN plan and cost"); the API and the web
-# app never do (user data goes straight to the EU host: "Hosting and data residency").
+# The tiles go through Cloudflare once the domain is on it (technical plan, "CDN plan and cost"); the API's name and the
+# web app never do (user data goes straight to the EU host: "Hosting and data residency").
 terra_tiles_behind_cloudflare: false
+# The API's public reads (bulletins, zones, forecasts, search, warnings, capabilities: no user data) on a second name
+# that Cloudflare proxies and caches, decided 2026-11-05 (terra: docs/db-performance.md); every other API path is 404
+# there and stays on terra_api_domain. Off until the domain is on Cloudflare (docs/terra-api.md, "The public-reads name").
+terra_api_public_reads_enabled: false
+terra_api_public_reads_domain: >-
+  {{ ('reads.' ~ terra_domain) if (terra_domain | length > 0 and terra_api_public_reads_enabled | bool) else '' }}
 # The Firebase project of the environment (staging and production each have their own); the API verifies its tokens.
 terra_firebase_project_id: ""
 # Backups of the terra backend's database (terra_backend_backup; docs/backups.md): off until the B2 bucket exists.
@@ -119,10 +125,10 @@ docker_daemon_options:
 terra_host_reverse_proxy: "{{ terra_host_serves_web | bool }}"
 reverse_proxy_certificate_mode: letsencrypt_nginx
 reverse_proxy_manage_certificates: true
-# Every name this host serves: the tile origin, the API, the web app, by the groups it is in.
+# Every name this host serves: the tile origin, the API (and its public-reads name), the web app, by the groups it is in.
 reverse_proxy_certificates: >-
   {{ (([mountain_tile_backend_domain | default('')] if 'tile_backend' in group_names else [])
-      + ([terra_api_domain] if 'terra_backend' in group_names else [])
+      + ([terra_api_domain, terra_api_public_reads_domain] if 'terra_backend' in group_names else [])
       + ([terra_web_domain] if 'terra_web' in group_names else []))
      | select | unique | list }}
 # reverse_proxy_email has no safe default: set it in the private inventory (host.yml refuses the role's placeholder).

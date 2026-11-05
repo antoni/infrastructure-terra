@@ -144,3 +144,10 @@ terra_api_tls_certificate: >-
 terra_api_tls_certificate_key: >-
   {{ reverse_proxy_ssl_certificate_key if (reverse_proxy_certificate_mode | default('letsencrypt_nginx')) == 'manual'
      else '/etc/letsencrypt/live/' ~ terra_api_domain ~ '/privkey.pem' }}
+# The same for the public-reads name (docs/terra-api.md, "The public-reads name"), when it is on.
+terra_api_public_reads_tls_certificate: >-
+  {{ reverse_proxy_ssl_certificate if (reverse_proxy_certificate_mode | default('letsencrypt_nginx')) == 'manual'
+     else '/etc/letsencrypt/live/' ~ terra_api_public_reads_domain ~ '/fullchain.pem' }}
+terra_api_public_reads_tls_certificate_key: >-
+  {{ reverse_proxy_ssl_certificate_key if (reverse_proxy_certificate_mode | default('letsencrypt_nginx')) == 'manual'
+     else '/etc/letsencrypt/live/' ~ terra_api_public_reads_domain ~ '/privkey.pem' }}

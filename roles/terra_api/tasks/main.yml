@@ -11,3 +11,9 @@
 - name: Publish it through the shared nginx
   ansible.builtin.import_tasks: vhost.yml
   when: terra_api_manage_vhost | bool
+
+- name: Publish the public reads on their Cloudflare-proxied name
+  ansible.builtin.import_tasks: public_reads.yml
+  when:
+    - terra_api_manage_vhost | bool
+    - terra_api_public_reads_domain | length > 0

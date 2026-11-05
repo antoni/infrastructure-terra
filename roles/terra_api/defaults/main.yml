@@ -112,3 +112,21 @@ terra_api_rate_limit_burst: 100
 terra_api_rate_limit_connections: 50
 # Limit the vhost to these networks (a private rehearsal); [] = everyone.
 terra_api_allow_cidrs: []
+
+# --- The public-reads name, proxied by Cloudflare (docs/terra-api.md, "The public-reads name") --------------------------
+# A second vhost for the six reads that carry no user data (capabilities, bulletins and their zones, the point forecast,
+# search, weather warnings), so Cloudflare's cache absorbs the Conditions tab's load. Every other path is 404 there; the
+# user data stays on terra_api_domain, which Cloudflare never proxies. "" = off. Uses the TLS, HSTS, keep-alive and
+# rate-limit settings above (its own zones), and the API's own Cache-Control.
+terra_api_public_reads_domain: ""
+terra_api_public_reads_tls_certificate: "/etc/letsencrypt/live/{{ terra_api_public_reads_domain }}/fullchain.pem"
+terra_api_public_reads_tls_certificate_key: "/etc/letsencrypt/live/{{ terra_api_public_reads_domain }}/privkey.pem"
+terra_api_public_reads_nginx_vhost_name: "{{ terra_api_public_reads_domain }}.conf"
+# The cloudflare_real_ip role's nginx snippet (its default path): set_real_ip_from for each of Cloudflare's ranges and
+# real_ip_header CF-Connecting-IP. That role ships a pinned copy of the ranges and refreshes them daily; it must have run
+# on the host first (the role refuses otherwise). Included in the public-reads server only, never at http level, so the
+# direct name never trusts the header.
+terra_api_public_reads_real_ip_snippet: /etc/nginx/cloudflare/real-ip.conf
+# Access-Control-Allow-Origin for browsers reading these from another origin (the web app on its own name); the data is
+# public and no credentials are accepted, so "*" is safe. "" sends no CORS headers.
+terra_api_public_reads_cors_origin: "*"

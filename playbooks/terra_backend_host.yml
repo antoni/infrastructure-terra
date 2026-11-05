@@ -13,7 +13,7 @@
 #     .venv/bin/ansible-playbook -i inventory/hosts.local.yml playbooks/terra_backend_host.yml
 #
 # Tags: the host base's (host, or one of base, ssh, firewall, time, sysctl, logs, updates, docker, proxy, crowdsec),
-# glitchtip, backend, backup, umami, api.
+# glitchtip, backend, backup, umami, api (cloudflare: Cloudflare's ranges for the public-reads name).
 - name: Terra backend host base
   ansible.builtin.import_playbook: host.yml
   vars:
@@ -134,6 +134,17 @@
         apply: {tags: [umami]}
       when: terra_umami_enabled | bool
       tags: [umami]
+
+    # The public-reads name (terra_api_public_reads_domain) trusts Cloudflare's header for the client's address, from
+    # Cloudflare's ranges only: this keeps them on the host, refreshed daily (a no-op where tile_backend_host.yml ran it).
+    - name: Keep Cloudflare's ranges on the host for the public-reads name
+      ansible.builtin.include_role:
+        name: yourorg.shared_roles.cloudflare_real_ip
+        apply: {tags: [api, cloudflare]}
+      when:
+        - terra_api_enabled | bool
+        - terra_api_public_reads_domain | default('') | length > 0
+      tags: [api, cloudflare]
 
     # On loopback, joined to the database's network, behind the shared nginx on terra_api_domain. It reads the active
     # release from the tile backend's release tree on this host (group_vars/terra_backend/vars.yml).

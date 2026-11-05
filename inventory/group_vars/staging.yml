@@ -9,6 +9,8 @@ terra_domain: REPLACE_WITH_DOMAIN.example
 terra_api_domain: "staging-api.{{ terra_domain }}"
 terra_web_domain: "staging.{{ terra_domain }}"
 terra_tiles_domain: "staging-tiles.{{ terra_domain }}"
+terra_api_public_reads_domain: >-
+  {{ ('staging-reads.' ~ terra_domain) if terra_api_public_reads_enabled | bool else '' }}
 # Staging's own Firebase project, so test accounts never mix with real ones.
 terra_firebase_project_id: REPLACE_WITH_STAGING_FIREBASE_PROJECT
 # Backups only where real data is (production).

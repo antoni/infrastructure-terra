@@ -31,11 +31,19 @@
       - terra_api_telemetry_min_level in ['', 'debug', 'info', 'warning', 'error']
       - terra_api_reads_per_minute | string is match('^[0-9]*$')
       - terra_api_writes_per_minute | string is match('^[0-9]*$')
+      - terra_api_public_reads_domain | length == 0
+        or (terra_api_manage_vhost | bool
+            and terra_api_public_reads_domain is match('^([a-z0-9]([a-z0-9-]*[a-z0-9])?\.)+[a-z]{2,}$')
+            and terra_api_public_reads_domain != terra_api_domain)
+      - terra_api_public_reads_cors_origin in ['', '*']
+        or terra_api_public_reads_cors_origin is match('^https://[a-z0-9.-]+(:[0-9]+)?$')
     fail_msg: >-
       terra_api needs terra_api_image, terra_api_firebase_project_id (a Firebase project ID), a postgres://
       terra_api_database_url or none, a loopback bind address, a domain name in terra_api_domain for its vhost, and
       whole numbers (or "") for the rate limits, and for telemetry an https DSN or none, sample rates from 0 to 1 or "",
-      and a level of debug, info, warning or error or "". The Firebase Auth emulator is for tests only
+      and a level of debug, info, warning or error or "". terra_api_public_reads_domain is "" or a name of its own,
+      other than terra_api_domain, with the vhost managed; terra_api_public_reads_cors_origin is "", "*" or one https
+      origin. The Firebase Auth emulator is for tests only
       (terra_api_allow_auth_emulator). See docs/terra-api.md.
     quiet: true
 

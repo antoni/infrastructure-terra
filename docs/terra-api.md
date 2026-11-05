@@ -31,6 +31,80 @@ next to `terra_backend`.
 - **Checks**: `/healthz` on loopback and through nginx (204), `/api/capabilities` on loopback and through nginx (the
   active release, with the security headers).
 
+## The public-reads name
+
+Decided 2026-11-05 (terra: `docs/db-performance.md`, step 9; the plan is `docs/future/06-database-and-gis-performance.md`,
+section 5): the API's reads that carry no user data are also served on a second name that Cloudflare proxies and
+caches, so the CDN absorbs the Conditions tab's load during a storm. Everything else stays on the direct name, which
+Cloudflare never proxies (technical plan, "Hosting and data residency").
+
+- **Off by default.** `terra_api_public_reads_domain` (role) is `""`; the inventory derives it from
+  `terra_api_public_reads_enabled` (group_vars/all/host.yml, `false`; set per environment in `staging.yml`,
+  `production.yml`): `reads.<domain>` in production, `staging-reads.<domain>` in staging (one level below the domain, for
+  Cloudflare's free certificate). The name joins `reverse_proxy_certificates`, so the shared nginx obtains its
+  certificate like the API's (HTTP-01 should pass through Cloudflare's proxy, untested until the zone exists; with
+  `reverse_proxy_certificate_mode: manual` it uses the proxy's certificate, as the API's name does);
+  `terra_api_public_reads_tls_certificate` can point at a Cloudflare Origin CA certificate instead.
+- **What it serves**: `GET`, `HEAD` and `OPTIONS` (a CORS preflight, answered by nginx) of exactly `/api/capabilities`,
+  `/api/bulletins`, `/api/bulletins/zones`, `/api/forecast/point`, `/api/search` and `/api/warnings` (the paths of terra's
+  `openapi/openapi.yaml`). Every other path is 404 there: `/api/me` and everything under it, `/api/routes`, `/api/folders`,
+  `/api/overlays`, billing, `/api/tiles/token`, `/api/rum`, the terrain queries, `/healthz`. Other methods are 405. Matched
+  by exact `location =`; the API receives nginx's normalised path (`$uri`), never the raw request line, so dot segments
+  or encoded slashes cannot reach another path.
+- **Nothing of the user**: nginx sends the API no `Authorization` and no `Cookie`, and drops any `Set-Cookie` in the answer,
+  so a cached answer can never belong to one user. No request body (1 KB limit).
+- **Caching**: the API's own `Cache-Control` and `ETag` pass through unchanged; nginx adds none. The plan's values (step
+  3, in the API): bulletins 60 s, zones 86400 s, forecast 300 s, capabilities 30 s; today the API sends zones
+  `max-age=3600, stale-while-revalidate=86400`, forecast `max-age=600`, warnings `max-age=60`, and nothing yet on
+  bulletins, capabilities and search, which Cloudflare then does not cache (the Cache Rule below). **Vary**: the API
+  chooses the language from the `lang` query parameter, never `Accept-Language`, and Cloudflare's cache key holds the
+  query string, so the only `Vary` is the shared nginx's `Accept-Encoding` (gzip); with `Access-Control-Allow-Origin: *`
+  nothing varies by `Origin` either.
+- **CORS**: `Access-Control-Allow-Origin: *` (`terra_api_public_reads_cors_origin`; `""` sends none, or one `https://`
+  origin), `If-None-Match` allowed, `ETag` exposed, preflights kept a day. Safe: the data is public and no credentials
+  are accepted.
+- **The client's address**: the vhost includes the `cloudflare_real_ip` role's snippet
+  (`/etc/nginx/cloudflare/real-ip.conf`: `set_real_ip_from` per Cloudflare range, `real_ip_header CF-Connecting-IP`)
+  inside its own server only, never at http level, so the direct name never trusts that header. The role ships a pinned
+  copy of Cloudflare's ranges and refreshes it daily from `https://www.cloudflare.com/ips-v4` and `ips-v6` (keeping the
+  last good list when a download fails); `terra_backend_host.yml` runs it when the name is set (tag `cloudflare`), and the
+  role refuses to write the vhost without the snippet. The API's own per-client limits read `X-Real-IP`, which is that
+  address; nginx's limits (the same numbers as the direct name, zones of their own) and its log, and so CrowdSec, see
+  it too.
+- **Origin access: Cloudflare's ranges, not authenticated origin pulls.** A request whose address the real IP module
+  did not replace (not from Cloudflare's ranges, or from them without `CF-Connecting-IP`) gets 403, except from the
+  host itself (the role's smoke checks), the same rule as the tile origin's. The firewall cannot close 443 to the rest,
+  since the direct name shares the host. Chosen over authenticated origin pulls (mTLS with Cloudflare's client
+  certificate) because the answers are public anyway: getting around the CDN gains nothing but load, and the ranges are
+  already kept on the host for the tiles; the one gap (another Cloudflare account pointing at our address) only reaches
+  the same public data. Authenticated origin pulls are the upgrade if that changes: `ssl_client_certificate` with
+  Cloudflare's origin-pull CA and `ssl_verify_client on` in this server, and "Authenticated Origin Pulls" on the zone.
+- **TLS and headers** as on the direct name: HTTP redirected to HTTPS, TLS 1.2 and 1.3, HSTS, `nosniff`,
+  `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer`.
+- **Checks after deploying**: through nginx with the public name, `/api/capabilities` answers 200 and `/api/me`,
+  `/api/routes` and `/healthz` 404.
+
+**On Cloudflare, when the switch goes on** (the user's, with the domain): a proxied DNS record for the name; SSL/TLS mode
+Full (strict); a Cache Rule for `hostname eq "reads.<domain>"`: eligible for cache, edge TTL "use the origin's
+Cache-Control, bypass when absent", browser TTL "respect origin", the whole query string in the cache key (Cloudflare
+does not cache JSON without such a rule); no Page Rule or Worker that adds cookies. HTTP/3 on for the zone. Then set
+`terra_api_public_reads_enabled: true` for the environment and run the API's tag.
+
+**Not here, and why**: user data (accounts, saved routes, folders, overlays, consents, purchases, exports) and the
+signed tile tokens. The forecast's and warnings' `lat`/`lng` and search's `q` do pass Cloudflare: a point on the map and
+a place name, with no account attached; the apps should round the forecast's point to the feed grid (it answers the
+nearest polled point anyway), which also raises the cache's hit rate.
+
+**Verified** (`make test`, `tests/test_terra_api_public_reads.py`): both vhosts rendered by Ansible from the role's
+templates and defaults, in nginx 1.28 in a container, `nginx -t` clean, in front of a stand-in API that echoes what
+reaches it. Through a network standing in for Cloudflare: the six paths answer with the client's address from
+`CF-Connecting-IP` in `X-Real-IP` and `X-Forwarded-For` (spoofed values replaced), no `Authorization` or `Cookie`
+forwarded, no `Set-Cookie` returned, `Cache-Control` and `ETag` unchanged, no `Vary: Accept-Language`; 404 for 31 other
+paths (all of `openapi.yaml`'s user-data and other paths, `/healthz`, dot segments, encoded dots, double slashes); 405
+for writes; the CORS preflight. Around Cloudflare (another network): 403, with or without the header; a Cloudflare
+address without the header: 403; the host itself: 200. The direct name still serves `/api/me` with its token. HTTP
+redirects to HTTPS.
+
 ## Variables
 
 All in `roles/terra_api/defaults/main.yml`; the deployment's values in `inventory/group_vars/terra_backend/vars.yml`.
@@ -52,6 +126,10 @@ All in `roles/terra_api/defaults/main.yml`; the deployment's values in `inventor
 | `terra_api_telemetry_min_level` | unset (the API's `info`) | the lowest level the apps keep in their logs: `debug`, `info`, `warning`, `error` |
 | `terra_api_extra_env` | `{}` | more environment variables |
 | `terra_api_rate_limit_*`, `terra_api_client_max_body_size` | defaults | the vhost's limits |
+| `terra_api_public_reads_domain` | `reads.<domain>` with `terra_api_public_reads_enabled` (off) | the public-reads name, `""` = off |
+| `terra_api_public_reads_tls_certificate`, `..._key` | Let's Encrypt's, by the name | its certificate |
+| `terra_api_public_reads_real_ip_snippet` | `/etc/nginx/cloudflare/real-ip.conf` | `cloudflare_real_ip`'s snippet |
+| `terra_api_public_reads_cors_origin` | `*` | its `Access-Control-Allow-Origin`, `""` = none |
 
 ## Firebase
 
@@ -144,3 +222,7 @@ emulator), its container's health check reports healthy, the database's only cli
   reads the API's `rum` log lines (finishing-plan.md: Grafana with Loki and Tempo, or SigNoz); error reports need
   GlitchTip's public name.
 - **Routing** (`ROUTING_URL`, GraphHopper): not deployed; the API answers `routing_unavailable` without it.
+- **The public-reads name** is built and tested but off: it waits for the domain on Cloudflare (above). The clients do
+  not call it yet: the web app reads `/api` from its own origin, the mobile apps from the API's name. The plan for them is
+  in terra's `docs/db-performance.md` (step 9). Turning it off again leaves its vhost file on the host: remove
+  `<name>.conf` from `sites-enabled` and `sites-available` by hand.

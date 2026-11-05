@@ -20,8 +20,9 @@ mountain_tile_backend_tls_certificate_key: >-
 # good list kept when a download fails) and an nginx snippet that trusts them for the client address. With
 # terra_tiles_behind_cloudflare (group_vars/all/host.yml) the tile vhost includes that snippet, so its logs and any
 # rate limit see the real client, and refuses requests that did not come through Cloudflare (or from the host itself:
-# the role's smoke checks). Only the tile vhost trusts Cloudflare's header: the API and the web app are not proxied,
-# so a request from a Cloudflare address (a Worker, say) cannot choose the client address they see.
+# the role's smoke checks). Only the tile vhost (and the API's public-reads vhost, which includes the same snippet) trusts
+# Cloudflare's header: the API's name and the web app are not proxied, so a request from a Cloudflare address (a Worker,
+# say) cannot choose the client address they see.
 # A host whose every name is proxied can also close 80 and 443 to everyone else: terra_firewall_cloudflare_only.
 terra_tiles_cloudflare_only_snippet: /etc/nginx/snippets/terra-tiles-cloudflare-only.conf
 mountain_tile_backend_nginx_extra_includes: >-

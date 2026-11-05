@@ -1,0 +1,138 @@
+# {{ ansible_managed }}
+# The terra API's public reads on a second name, proxied by Cloudflare (roles/terra_api, docs/terra-api.md, "The
+# public-reads name"). Only the six reads that carry no user data pass; every other path is 404 here and stays on the
+# direct, EU-only name ({{ terra_api_domain }}). No cookies and no Authorization reach the API, no Set-Cookie leaves it,
+# and only GET, HEAD and OPTIONS are answered. The client address comes from CF-Connecting-IP, trusted only from
+# Cloudflare's ranges (the cloudflare_real_ip snippet, included in this server only); requests that did not come
+# through Cloudflare are refused, except from the host itself (the role's smoke checks).
+{% macro forward() %}
+        proxy_http_version 1.1;
+        proxy_set_header Connection        "";
+        proxy_set_header Host              $host;
+        # $remote_addr is the client's address, taken from CF-Connecting-IP by the real IP module; whatever a client
+        # sends in these headers itself is replaced.
+        proxy_set_header X-Real-IP         $remote_addr;
+        proxy_set_header X-Forwarded-For   $remote_addr;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_set_header X-Forwarded-Host  $host;
+        # Nothing that could identify a user reaches the API, and nothing the CDN could cache per user comes back.
+        proxy_set_header Authorization     "";
+        proxy_set_header Cookie            "";
+        proxy_hide_header Set-Cookie;
+        proxy_redirect off;
+        # The exact path matched (normalised by nginx), never the raw request line.
+        proxy_pass http://terra_api_public$uri$is_args$args;
+{% endmacro %}
+{% if terra_api_rate_limit_enabled | bool %}
+limit_req_zone  $binary_remote_addr zone=terra_api_public_req:10m rate={{ terra_api_rate_limit_requests_per_second }}r/s;
+limit_conn_zone $binary_remote_addr zone=terra_api_public_conn:10m;
+
+{% endif %}
+upstream terra_api_public {
+    server {{ '127.0.0.1' if terra_api_bind_address == 'localhost' else terra_api_bind_address }}:{{ terra_api_host_port }};
+{% if terra_api_upstream_keepalive | int > 0 %}
+    keepalive {{ terra_api_upstream_keepalive }};
+{% endif %}
+}
+
+{% if terra_api_public_scheme == 'https' %}
+server {
+    listen 80;
+{% if terra_api_listen_ipv6 | bool %}
+    listen [::]:80;
+{% endif %}
+    server_name {{ terra_api_public_reads_domain }};
+
+    location / {
+        return 301 https://$host$request_uri;
+    }
+}
+
+server {
+{% if terra_api_nginx_http2_directive | bool %}
+    listen 443 ssl;
+{% if terra_api_listen_ipv6 | bool %}
+    listen [::]:443 ssl;
+{% endif %}
+    http2 on;
+{% else %}
+    listen 443 ssl http2;
+{% if terra_api_listen_ipv6 | bool %}
+    listen [::]:443 ssl http2;
+{% endif %}
+{% endif %}
+    server_name {{ terra_api_public_reads_domain }};
+
+    ssl_certificate     {{ terra_api_public_reads_tls_certificate }};
+    ssl_certificate_key {{ terra_api_public_reads_tls_certificate_key }};
+    ssl_protocols TLSv1.2 TLSv1.3;
+    ssl_session_timeout 1d;
+    ssl_session_cache shared:terra_api_ssl:10m;
+    ssl_session_tickets off;
+{% else %}
+server {
+    listen 80;
+{% if terra_api_listen_ipv6 | bool %}
+    listen [::]:80;
+{% endif %}
+    server_name {{ terra_api_public_reads_domain }};
+{% endif %}
+
+    server_tokens off;
+    # Reads only: no request body.
+    client_max_body_size 1k;
+
+    # Cloudflare's ranges with set_real_ip_from, real_ip_header CF-Connecting-IP (cloudflare_real_ip keeps the list,
+    # refreshed daily).
+    include {{ terra_api_public_reads_real_ip_snippet }};
+    # The real IP module replaced the address only for a peer in Cloudflare's ranges that sent CF-Connecting-IP: that
+    # request came through Cloudflare. Anything else, except the host itself, is refused.
+    set $terra_api_public_peer $realip_remote_addr;
+    if ($remote_addr != $realip_remote_addr) {
+        set $terra_api_public_peer cloudflare;
+    }
+    if ($terra_api_public_peer !~ "^(cloudflare|127\.0\.0\.1|::1)$") {
+        return 403;
+    }
+    if ($request_method !~ ^(GET|HEAD|OPTIONS)$) {
+        return 405;
+    }
+
+    add_header X-Content-Type-Options "nosniff" always;
+    add_header X-Frame-Options "DENY" always;
+    add_header Referrer-Policy "no-referrer" always;
+{% if terra_api_public_scheme == 'https' %}
+    add_header Strict-Transport-Security "max-age={{ terra_api_hsts_max_age }}" always;
+{% endif %}
+{% if terra_api_public_reads_cors_origin | length > 0 %}
+    # Public data without credentials: any page may read it (a "*" never carries cookies), so nothing varies by Origin.
+    add_header Access-Control-Allow-Origin "{{ terra_api_public_reads_cors_origin }}" always;
+    add_header Access-Control-Allow-Methods "GET, HEAD, OPTIONS" always;
+    add_header Access-Control-Allow-Headers "If-None-Match" always;
+    add_header Access-Control-Expose-Headers "ETag" always;
+    add_header Access-Control-Max-Age "86400" always;
+{% endif %}
+    # Cache-Control and ETag are the API's own, passed through unchanged; the language is the `lang` query parameter
+    # (the cache key holds the query), never Accept-Language, so the only Vary is gzip's Accept-Encoding.
+
+    # The public reads, and nothing else.
+{% for path in ['/api/capabilities', '/api/bulletins', '/api/bulletins/zones', '/api/forecast/point', '/api/search', '/api/warnings'] %}
+    location = {{ path }} {
+{% if terra_api_rate_limit_enabled | bool %}
+        limit_req  zone=terra_api_public_req burst={{ terra_api_rate_limit_burst }} nodelay;
+        limit_req_status 429;
+        limit_conn terra_api_public_conn {{ terra_api_rate_limit_connections }};
+        limit_conn_status 429;
+{% endif %}
+        # A CORS preflight, answered here with the server's headers.
+        if ($request_method = OPTIONS) {
+            return 204;
+        }
+{{ forward() }}    }
+
+{% endfor %}
+    # The user data (/api/me, /api/routes, ...), /healthz and everything else stay on {{ terra_api_domain }}.
+    location / {
+        return 404;
+    }
+}

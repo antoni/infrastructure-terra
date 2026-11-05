@@ -6,7 +6,7 @@ Nothing here is verified by CI for now (terra: `finishing-plan.md`, "Act on now"
 | --- | --- | --- |
 | `make check` | syntax of every playbook (`site.yml` imports them all), the staging and production inventories parse, whitespace | seconds |
 | `make lint` | yamllint, ansible-lint at the production profile | under a minute |
-| `make test` | the release validator's and pruner's unit tests | seconds |
+| `make test` | the release validator's and pruner's unit tests; the API's public-reads vhost in nginx in a container (`tests/test_terra_api_public_reads.py`, needs Docker) | under a minute |
 | `make rehearse` | the tile backend's release lifecycle against the role alone (`tests/rehearsal.py`) | about 2 minutes |
 | `make rehearse-host` | the host base on a stand-in VPS (`tests/stack_rehearsal.py --phases host`) | about 25 minutes |
 | `make rehearse-stack` | the whole stack on stand-in hosts (`tests/stack_rehearsal.py`) | about 60 minutes |
