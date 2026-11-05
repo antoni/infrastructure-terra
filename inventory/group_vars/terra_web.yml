@@ -13,6 +13,11 @@ terra_web_tile_origin: >-
   {{ ('https://' ~ (mountain_tile_backend_domain | default(terra_tiles_domain)))
      if (mountain_tile_backend_domain | default(terra_tiles_domain)) | length > 0 else '' }}
 
+# The API's public-reads name when it is on (terra_api_public_reads_enabled, group_vars/all/host.yml): build with
+# PUBLIC_READS_ORIGIN={{ terra_web_public_reads_origin }}; the role refuses a build whose policy does not allow it.
+terra_web_public_reads_origin: >-
+  {{ ('https://' ~ terra_api_public_reads_domain) if terra_api_public_reads_domain | default('') | length > 0 else '' }}
+
 # /api and /healthz go to the API. On a host that also runs it (terra_backend), its loopback port; a web host of its own
 # sets terra_web_api_scheme: https, terra_web_api_servers: ["<api name>:443"] and terra_web_api_host: <api name>.
 terra_web_api_servers: ["127.0.0.1:{{ terra_api_host_port | default(8081) }}"]

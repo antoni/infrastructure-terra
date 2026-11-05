@@ -73,6 +73,12 @@ TILE_ORIGIN=https://tiles.<domain> VITE_FIREBASE_API_KEY=... VITE_FIREBASE_AUTH_
   pnpm --filter @terra/web build
 ```
 
+With the API's public-reads name on (terra_api.md, "The public-reads name"), the app sends bulletins, zones,
+forecasts, search and warnings to it, so its origin must be in the policy's `connect-src` too: build with
+`PUBLIC_READS_ORIGIN=https://reads.<domain>`. The inventory names it (`terra_web_public_reads_origin`, empty while the
+name is off) and the role refuses a build whose policy lacks it, printing the command (`tasks/csp.yml`, with the tile
+check; `tests/test_terra_web_csp.py`).
+
 The build is made in terra, not by Ansible (it needs terra's toolchain), so the inventory cannot pass the value to it
 directly; the check makes a mismatch fail the deploy instead of the map. Each environment needs its own build (its own Firebase project). The web config is not a secret (it is in
 every page), but it is per environment, so a build per environment, or the config fetched at run time, is a decision

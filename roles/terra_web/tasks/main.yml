@@ -74,21 +74,8 @@
       nosniff, X-Frame-Options and a referrer policy, no Content-Security-Policy.
   when: terra_web_security_headers | length == 0
 
-- name: Refuse a build whose policy blocks the tiles
-  ansible.builtin.assert:
-    that:
-      - terra_web_csp is search('(^|;)\\s*connect-src [^;]*' ~ (terra_web_tile_origin | regex_escape) ~ '( |;|$)')
-      - terra_web_csp is search('(^|;)\\s*img-src [^;]*' ~ (terra_web_tile_origin | regex_escape) ~ '( |;|$)')
-    fail_msg: >-
-      The build's Content-Security-Policy does not allow the tile origin {{ terra_web_tile_origin }}, so the map would
-      load no tiles. Build it with that origin: in terra,
-      TILE_ORIGIN={{ terra_web_tile_origin }} pnpm --filter @terra/web build (docs/terra-web.md, "The build").
-    quiet: true
-  vars:
-    terra_web_csp: "{{ terra_web_security_headers['Content-Security-Policy'] | default('') }}"
-  when:
-    - terra_web_tile_origin | length > 0
-    - terra_web_security_headers | length > 0
+- name: Check that the build's policy allows the other origins it needs
+  ansible.builtin.import_tasks: csp.yml
 
 - name: Name the build by its content
   ansible.builtin.set_fact:

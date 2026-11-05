@@ -39,6 +39,9 @@ terra_web_api_keepalive: 16
 # The tile origin (https://<tiles name>) when tiles come from another host than the app: the build must have been made
 # with TILE_ORIGIN set to it, or its policy blocks the tiles, and the role refuses such a build. "" checks nothing.
 terra_web_tile_origin: ""
+# The public reads' origin (https://<public-reads name>, the API's PUBLIC_READS_BASE) when that name is on: the build
+# must have been made with PUBLIC_READS_ORIGIN set to it, and the role refuses one whose policy lacks it. "" checks nothing.
+terra_web_public_reads_origin: ""
 
 # --- Caching ------------------------------------------------------------------------------------------------------------------
 # Hashed files (/assets/, /vendor/maplibre-gl@<version>/) never change under their name.

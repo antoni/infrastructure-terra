@@ -247,5 +247,36 @@ class PublicReadsVhost(unittest.TestCase):
         self.assertNotIn("real-ip.conf", before_server)
 
 
+@unittest.skipUnless(ANSIBLE_PLAYBOOK.exists(), "needs the controller's virtualenv (make setup)")
+class ApiEnvironment(unittest.TestCase):
+    """The API is told the public reads' name (PUBLIC_READS_BASE, announced as publicReadsBase) only when it is on."""
+
+    def render(self, **overrides):
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = Path(tmp)
+            (tmp / "vars.json").write_text(json.dumps({"terra_api_domain": API, **overrides}))
+            (tmp / "render.yml").write_text(f"""
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  vars_files: [{ROLE}/defaults/main.yml]
+  tasks:
+    - ansible.builtin.template:
+        src: {ROLE}/templates/api.env.j2
+        dest: {tmp}/api.env
+        mode: "0600"
+""")
+            result = subprocess.run([str(ANSIBLE_PLAYBOOK), "-i", "localhost,", str(tmp / "render.yml"),
+                                     "-e", f"@{tmp / 'vars.json'}"], cwd=ROOT, capture_output=True, text=True)
+            self.assertEqual(result.returncode, 0, result.stdout)
+            return [line for line in (tmp / "api.env").read_text().splitlines() if line.startswith("PUBLIC_READS_BASE")]
+
+    def test_set_when_the_name_is_on(self):
+        self.assertEqual(self.render(terra_api_public_reads_domain=READS), [f"PUBLIC_READS_BASE=https://{READS}"])
+
+    def test_absent_when_it_is_off(self):
+        self.assertEqual(self.render(), [])
+
+
 if __name__ == "__main__":
     unittest.main()

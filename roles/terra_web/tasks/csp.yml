@@ -1,0 +1,36 @@
+---
+# The build's Content-Security-Policy (terra_web_security_headers, read in main.yml) must allow the other origins the app
+# reads from, or the browser blocks them. tests/test_terra_web_csp.py runs this file on its own.
+- name: Refuse a build whose policy blocks the tiles
+  ansible.builtin.assert:
+    that:
+      - terra_web_csp is search('(^|;)\\s*connect-src [^;]*' ~ (terra_web_tile_origin | regex_escape) ~ '( |;|$)')
+      - terra_web_csp is search('(^|;)\\s*img-src [^;]*' ~ (terra_web_tile_origin | regex_escape) ~ '( |;|$)')
+    fail_msg: >-
+      The build's Content-Security-Policy does not allow the tile origin {{ terra_web_tile_origin }}, so the map would
+      load no tiles. Build it with that origin: in terra,
+      TILE_ORIGIN={{ terra_web_tile_origin }} pnpm --filter @terra/web build (docs/terra-web.md, "The build").
+    quiet: true
+  vars:
+    terra_web_csp: "{{ terra_web_security_headers['Content-Security-Policy'] | default('') }}"
+  when:
+    - terra_web_tile_origin | length > 0
+    - terra_web_security_headers | length > 0
+
+# The app sends the public reads (bulletins, zones, forecast, search, warnings) to the name the API announces as
+# publicReadsBase; a policy without it makes every such read fail first and fall back to the API (terra 0e8b777).
+- name: Refuse a build whose policy blocks the public reads' name
+  ansible.builtin.assert:
+    that:
+      - terra_web_csp is search('(^|;)\\s*connect-src [^;]*' ~ (terra_web_public_reads_origin | regex_escape) ~ '( |;|$)')
+    fail_msg: >-
+      The build's Content-Security-Policy does not allow the public reads' origin {{ terra_web_public_reads_origin }}
+      (the API's publicReadsBase), so the app could not read bulletins, zones, forecasts, search or warnings there.
+      Build it with that origin: in terra, PUBLIC_READS_ORIGIN={{ terra_web_public_reads_origin }}
+      pnpm --filter @terra/web build (docs/terra-web.md, "The build").
+    quiet: true
+  vars:
+    terra_web_csp: "{{ terra_web_security_headers['Content-Security-Policy'] | default('') }}"
+  when:
+    - terra_web_public_reads_origin | length > 0
+    - terra_web_security_headers | length > 0

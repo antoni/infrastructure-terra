@@ -54,9 +54,8 @@ Cloudflare never proxies (technical plan, "Hosting and data residency").
 - **Nothing of the user**: nginx sends the API no `Authorization` and no `Cookie`, and drops any `Set-Cookie` in the answer,
   so a cached answer can never belong to one user. No request body (1 KB limit).
 - **Caching**: the API's own `Cache-Control` and `ETag` pass through unchanged; nginx adds none. The plan's values (step
-  3, in the API): bulletins 60 s, zones 86400 s, forecast 300 s, capabilities 30 s; today the API sends zones
-  `max-age=3600, stale-while-revalidate=86400`, forecast `max-age=600`, warnings `max-age=60`, and nothing yet on
-  bulletins, capabilities and search, which Cloudflare then does not cache (the Cache Rule below). **Vary**: the API
+  3, in the API since terra `0e8b777`): capabilities 30 s, bulletins 60 s, zones a day, forecast and search 300 s,
+  warnings 60 s; an answer without `Cache-Control` is not cached by Cloudflare (the Cache Rule below). **Vary**: the API
   chooses the language from the `lang` query parameter, never `Accept-Language`, and Cloudflare's cache key holds the
   query string, so the only `Vary` is the shared nginx's `Accept-Encoding` (gzip); with `Access-Control-Allow-Origin: *`
   nothing varies by `Origin` either.
@@ -81,6 +80,12 @@ Cloudflare never proxies (technical plan, "Hosting and data residency").
   Cloudflare's origin-pull CA and `ssl_verify_client on` in this server, and "Authenticated Origin Pulls" on the zone.
 - **TLS and headers** as on the direct name: HTTP redirected to HTTPS, TLS 1.2 and 1.3, HSTS, `nosniff`,
   `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer`.
+- **The clients find it in the capabilities**: with the name on, the role sets the API's `PUBLIC_READS_BASE` to
+  `https://<name>` (unset otherwise), which the API announces as `publicReadsBase` in `/api/capabilities` (terra
+  `0e8b777`). The web app then sends these reads there without credentials, falling back to the API's own address on an
+  error; its build must allow the name in its Content-Security-Policy (`PUBLIC_READS_ORIGIN`), and `terra_web` refuses
+  a build that does not (`terra_web_public_reads_origin`, from the same switch; docs/terra-web.md). The mobile apps owe
+  the switch (terra's `docs/mobile-parity.md`).
 - **Checks after deploying**: through nginx with the public name, `/api/capabilities` answers 200 and `/api/me`,
   `/api/routes` and `/healthz` 404.
 
@@ -95,8 +100,9 @@ signed tile tokens. The forecast's and warnings' `lat`/`lng` and search's `q` do
 a place name, with no account attached; the apps should round the forecast's point to the feed grid (it answers the
 nearest polled point anyway), which also raises the cache's hit rate.
 
-**Verified** (`make test`, `tests/test_terra_api_public_reads.py`): both vhosts rendered by Ansible from the role's
-templates and defaults, in nginx 1.28 in a container, `nginx -t` clean, in front of a stand-in API that echoes what
+**Verified** (`make test`; `tests/test_terra_api_public_reads.py`, and `tests/test_terra_web_csp.py` for the web
+build's policy check): `PUBLIC_READS_BASE` is in the API's environment only with the name on, and a web build whose
+policy lacks the name is refused; both vhosts rendered by Ansible from the role's templates and defaults, in nginx 1.28 in a container, `nginx -t` clean, in front of a stand-in API that echoes what
 reaches it. Through a network standing in for Cloudflare: the six paths answer with the client's address from
 `CF-Connecting-IP` in `X-Real-IP` and `X-Forwarded-For` (spoofed values replaced), no `Authorization` or `Cookie`
 forwarded, no `Set-Cookie` returned, `Cache-Control` and `ETag` unchanged, no `Vary: Accept-Language`; 404 for 31 other
@@ -226,7 +232,6 @@ emulator), its container's health check reports healthy, the database's only cli
   reads the API's `rum` log lines (finishing-plan.md: Grafana with Loki and Tempo, or SigNoz); error reports need
   GlitchTip's public name.
 - **Routing** (`ROUTING_URL`, GraphHopper): not deployed; the API answers `routing_unavailable` without it.
-- **The public-reads name** is built and tested but off: it waits for the domain on Cloudflare (above). The clients do
-  not call it yet: the web app reads `/api` from its own origin, the mobile apps from the API's name. The plan for them is
-  in terra's `docs/db-performance.md` (step 9). Turning it off again leaves its vhost file on the host: remove
+- **The public-reads name** is built and tested but off: it waits for the domain on Cloudflare (above). The web app
+  uses it once the API announces it; Android and iOS do not yet. Turning it off again leaves its vhost file on the host: remove
   `<name>.conf` from `sites-enabled` and `sites-available` by hand.
