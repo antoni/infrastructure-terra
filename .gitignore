@@ -9,3 +9,4 @@ inventory/hosts.local.yml
 # Image archives for the terra backend (docker save), until CI publishes the images.
 .images/
 .rehearsal-stack/
+.tilebench/

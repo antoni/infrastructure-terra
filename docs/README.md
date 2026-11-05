@@ -12,6 +12,7 @@ and monitoring from outside, on hosts hardened by the same runs. The latest stat
 | [terra-api.md](terra-api.md) | the API's role, Firebase, the database, the release mount |
 | [terra-web.md](terra-web.md) | the web app on the host's nginx (the default until web hosting is decided) |
 | [monitoring.md](monitoring.md) | Gatus and Beszel on a monitor host |
+| [tiles-cdn.md](tiles-cdn.md) | the tiles behind Cloudflare: the Cache Rule, Tiered Cache, Cache Reserve, prewarming after a release, the origin benchmark (`pmtiles serve` or Martin) |
 | [backups.md](backups.md) | the database's backups: the B2 steps for the user, the restore test |
 | [postgres-upgrade.md](postgres-upgrade.md) | upgrading the backend's Postgres to a new major version (17 to 18): before, the run, after, going back |
 | [rehearsal.md](rehearsal.md) | every local check, and the container rehearsal of the whole stack |
