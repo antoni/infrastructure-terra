@@ -171,6 +171,10 @@ and before the API):
 - for `terra_api` and `terra_feeds`: logs in with the password and checks the membership; when that fails, creates the
   user or sets its password, `NOSUPERUSER NOCREATEDB NOCREATEROLE`, and grants `terra_app` (the passwords go to psql on
   its standard input, never on a command line or in the log);
+- sets each user's own settings from `terra_database_users` (`ALTER ROLE ... SET`, only those missing or different):
+  `statement_timeout` 5 s for `terra_api`, 60 s and `synchronous_commit = local` for `terra_feeds` (a lost forecast is
+  fetched again; the users' data stays fully durable); the owner has none. A setting removed from the inventory stays
+  until `ALTER ROLE <user> RESET <name>`;
 - gives the feed workers their user with `compose.override.yml` next to the backend's `compose.yml` (mode 0600): the
   shared `terra_backend` role gives every service the owner's `DATABASE_URL` and has no setting for another one
   (reported, docs/shared-role-issues.md). Compose reads the override by itself, the role's own runs included. On a

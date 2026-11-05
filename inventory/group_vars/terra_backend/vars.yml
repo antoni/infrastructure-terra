@@ -32,6 +32,14 @@ terra_backend_image_archives:
   - image: "{{ terra_backend_feed_workers_image }}"
     archive: "{{ playbook_dir }}/../.images/{{ terra_backend_feed_workers_image | replace(':', '-') }}.tar.gz"
 
+# Postgres: PostGIS on Postgres 18 and the role's settings for an 8 GB host (the shared role's defaults: shared_buffers
+# 2GB in a 4g container, effective_cache_size 6GB, asynchronous I/O with a quarter of the cores as I/O workers; the
+# user's decisions of 2026-11-05, terra docs/db-performance.md). A bigger host changes only these numbers, e.g. for 16 GB:
+#   terra_backend_postgres_shared_buffers: 4GB, _effective_cache_size: 12GB, _memory_limit: 8g
+# A host still on Postgres 17 stops at the role's version check until it is upgraded: docs/postgres-upgrade.md (run once
+# with -e terra_backend_postgres_upgrade=true, after a backup).
+terra_backend_postgres_memory_limit: 4g
+
 # --- Backups of the terra backend's database (terra_backend_backup) -----------------------------------------------------
 # The bulletin archive, which can't be fetched again once lost, and the users' data the API stores: daily to Backblaze
 # B2, a weekly check that restores the latest archive. Off until the B2 bucket exists; docs/backups.md has every step
@@ -104,9 +112,18 @@ umami_admin_password: "{{ vault_umami_admin_password }}"
 # digits and ._~-, at least 24): docs/terra-api.md, "The database". false keeps every service on the owner, for a host
 # whose migrations predate 00013.
 terra_database_users_enabled: true
+# Each user's own settings (ALTER ROLE ... SET; terra: docs/future/06-database-and-gis-performance.md, section 2): a
+# statement timeout per service, so a runaway query never holds a connection, and the feed workers commit without waiting
+# for the WAL flush (a lost forecast is fetched again; the users' data, written by the API, stays fully durable).
 terra_database_users:
-  api: {name: terra_api, password: "{{ vault_terra_api_database_password }}"}
-  feeds: {name: terra_feeds, password: "{{ vault_terra_feeds_database_password }}"}
+  api:
+    name: terra_api
+    password: "{{ vault_terra_api_database_password }}"
+    settings: {statement_timeout: 5s}
+  feeds:
+    name: terra_feeds
+    password: "{{ vault_terra_feeds_database_password }}"
+    settings: {statement_timeout: 60s, synchronous_commit: local}
 
 # --- The API (roles/terra_api) --------------------------------------------------------------------------------------------
 # Built from terra (apps/api/Dockerfile) and, until CI publishes images, loaded from a docker save archive in .images/.

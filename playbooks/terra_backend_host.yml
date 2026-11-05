@@ -75,6 +75,26 @@
       when: terra_glitchtip_enabled | bool
       tags: [glitchtip, backend]
 
+    # A Postgres major-version upgrade (docs/postgres-upgrade.md) starts from a fresh backup when backups are on: the
+    # nightly job run now (Type=oneshot, so this waits for it and fails with it).
+    - name: Look for the database backup before a Postgres upgrade
+      ansible.builtin.stat:
+        path: /etc/systemd/system/terra-backend-backup.service
+      register: terra_backend_backup_unit
+      when: terra_backend_postgres_upgrade | default(false) | bool
+      tags: [backend]
+
+    - name: Back up the database before the Postgres upgrade
+      ansible.builtin.systemd_service:
+        name: terra-backend-backup.service
+        state: started
+      when:
+        - terra_backend_postgres_upgrade | default(false) | bool
+        - terra_backend_backup_enabled | bool
+        - terra_backend_backup_unit.stat.exists | default(false)
+        - not ansible_check_mode
+      tags: [backend]
+
     - name: Deploy the terra backend
       ansible.builtin.include_role:
         name: yourorg.shared_roles.terra_backend

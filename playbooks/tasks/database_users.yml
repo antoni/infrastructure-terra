@@ -84,6 +84,73 @@
   changed_when: true
   no_log: true
 
+# Per-user settings (ALTER ROLE ... SET; terra: docs/future/06-database-and-gis-performance.md, section 2): a statement
+# timeout for each service, so a runaway query never holds a connection, and synchronous_commit = local for the feed
+# workers (a lost forecast is fetched again; the users' data, written by the API, stays fully durable). The owner has
+# none. Only the settings a user lacks, or has with another value, are set; a setting removed from the inventory stays
+# on the user until reset by hand (ALTER ROLE <user> RESET <name>).
+- name: Note the users' settings, without their passwords
+  ansible.builtin.set_fact:
+    terra_database_user_settings_wanted: >-
+      {{ dict(terra_database_users.values() | map(attribute='name')
+              | zip(terra_database_users.values() | map(attribute='settings', default={}))) }}
+
+- name: Check the users' settings
+  ansible.builtin.assert:
+    that:
+      - item.value is mapping
+      - item.value.keys() | select('match', '^[a-z_][a-z0-9_.]*$') | list | length == item.value | length
+      - item.value.values() | map('string') | select('match', '^[A-Za-z0-9_. -]+$') | list | length == item.value | length
+    fail_msg: >-
+      terra_database_users: {{ item.key }}'s settings map Postgres setting names to values of letters, digits and ._ -
+      (for example {statement_timeout: 5s}).
+    quiet: true
+  loop: "{{ terra_database_user_settings_wanted | dict2items }}"
+  loop_control:
+    label: "{{ item.key }}"
+
+- name: Read the users' settings
+  ansible.builtin.command:
+    argv:
+      - docker
+      - compose
+      - --project-directory
+      - "{{ terra_backend_project_dir }}"
+      - exec
+      - -T
+      - postgres
+      - psql
+      - -U
+      - "{{ terra_backend_postgres_user }}"
+      - -d
+      - "{{ terra_backend_postgres_db }}"
+      - -Atc
+      - >-
+        SELECT r.rolname || '|' || coalesce(array_to_string(s.setconfig, ','), '') FROM pg_roles r
+        LEFT JOIN pg_db_role_setting s ON s.setrole = r.oid AND s.setdatabase = 0
+        WHERE r.rolname IN ('{{ terra_database_user_settings_wanted.keys() | join("', '") }}')
+  register: terra_database_user_settings
+  changed_when: false
+  check_mode: false
+
+- name: Set the users' settings
+  vars:
+    terra_database_user_has: >-
+      {{ (dict(terra_database_user_settings.stdout_lines | map('split', '|', 1))[item.key] | default('')).split(',')
+         | reject('equalto', '') | list }}
+    terra_database_user_missing: "{{ item.value | dictsort | map('join', '=') | reject('in', terra_database_user_has) | list }}"
+  ansible.builtin.command:
+    argv: [docker, compose, --project-directory, "{{ terra_backend_project_dir }}", exec, -T, postgres,
+           psql, -U, "{{ terra_backend_postgres_user }}", -d, "{{ terra_backend_postgres_db }}", -v, ON_ERROR_STOP=1, -q]
+    stdin: >-
+      {% for setting in terra_database_user_missing %}ALTER ROLE {{ item.key }} SET {{ setting.split('=', 1)[0] }} =
+      '{{ setting.split('=', 1)[1] }}'; {% endfor %}
+  loop: "{{ terra_database_user_settings_wanted | dict2items }}"
+  loop_control:
+    label: "{{ item.key }}: {{ terra_database_user_missing | join(', ') }}"
+  when: terra_database_user_missing | length > 0
+  changed_when: true
+
 - name: Give the feed workers their own user (a Compose override next to the terra backend's compose.yml)
   ansible.builtin.copy:
     dest: "{{ terra_backend_project_dir }}/compose.override.yml"
