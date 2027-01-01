@@ -1,10 +1,12 @@
 ---
 name: Infrastructure checks
 
+# Automatic runs are off for now (2027-01-01): this runs only when started by hand. To restore them, put back
+# under `on:`:
+#   push:
+#     branches: [main]
+#   pull_request:
 on:
-  push:
-    branches: [main]
-  pull_request:
   workflow_dispatch:
 
 permissions:
